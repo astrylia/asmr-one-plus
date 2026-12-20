@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         asmr.one plus
 // @namespace    asmr-one-plus
-// @version      2.0.0
+// @version      2.1.0
 // @description  为 asmr.one 提供单人出演筛选、播放进度保存、播放历史、本地关注、字幕标记和数据管理，并补充界面与播放器操作提示；支持通过 GitHub Gist 在多台设备间自动同步，并适配手机屏幕。
 // @match        https://asmr.one/*
 // @match        https://www.asmr.one/*
@@ -28,7 +28,7 @@
 'use strict';
 (() => {
   /*! 脚本版本号，改版本时和上面的 @version 一起改；同步时会记下写数据的版本，用来照顾旧版设备。 */
-  var SCRIPT_VERSION = "2.0.0";
+  var SCRIPT_VERSION = "2.1.0";
   /*! 网站接入与通用 DOM 工具。当前依赖 Vue 2 的 #q-app.__vue__，网站升级框架时需先检查此处。 */
   var LOG_PREFIX = "[asmr.one plus]";
   var log = (...args) => console.log(LOG_PREFIX, ...args);
@@ -88,7 +88,7 @@
       daysAgo: (n) => `${n} 天前`,
       subtitleMatchFailed: "字幕匹配失败，请在作品页重试",
       resumeFailed: "无法直接续播，已打开作品页",
-      subtitleLoadFailed: "字幕加载失败，可重新选择字幕重试；旧编码字幕也可打开原生预览加载",
+      subtitleLoadFailed: "字幕加载失败，可重新选择字幕重试；也可以把字幕文件下载下来，在字幕面板 ⋮ 里用「加载本地字幕」打开",
       listenedTo: (time) => `上次 ${time}`,
       history: "播放历史",
       trackLine: (playing, title) => `${playing ? "正在播放" : "上次听到"}：${title}`,
@@ -210,7 +210,7 @@
       daysAgo: (n) => `${n} 日前`,
       subtitleMatchFailed: "字幕を割り当てられませんでした。作品ページで再試行してください",
       resumeFailed: "ここから再開できないため、作品ページを開きました",
-      subtitleLoadFailed: "字幕を読み込めませんでした。字幕を選び直すと再試行します。古い文字コードの字幕はプレビューからも読み込めます",
+      subtitleLoadFailed: "字幕を読み込めませんでした。字幕を選び直すと再試行します。字幕ファイルをダウンロードして、字幕パネルの ⋮ の「ローカル字幕を読み込む」から開くこともできます",
       listenedTo: (time) => `前回 ${time}`,
       history: "再生履歴",
       trackLine: (playing, title) => `${playing ? "再生中" : "前回の位置"}：${title}`,
@@ -332,7 +332,7 @@
       daysAgo: (n) => `${plural(n, "day", "days")} ago`,
       subtitleMatchFailed: "Couldn’t match subtitles. Try again on the work page.",
       resumeFailed: "Couldn’t resume here, so the work page was opened.",
-      subtitleLoadFailed: "Couldn’t load the subtitles. Pick them again to retry; subtitles in older encodings can also be loaded from the preview.",
+      subtitleLoadFailed: "Couldn’t load the subtitles. Pick them again to retry, or download the subtitle file and open it with “Load local subtitles” in the subtitle panel’s ⋮ menu.",
       listenedTo: (time) => `Last at ${time}`,
       history: "History",
       trackLine: (playing, title) => `${playing ? "Now playing" : "Last played"}: ${title}`,
@@ -3136,7 +3136,7 @@ ${tr("resetCurrentNotice")}` : "";
     featureToggleHints: {
       progress: "记住听到哪、下次接着放，作品页的进度和清除按钮",
       history: "播放历史页",
-      "subtitle-marks": "双击字幕条打开字幕、字幕标记",
+      "subtitle-marks": "字幕面板（字幕按钮、双击字幕条）、字幕标记",
       favorites: "我的关注页和星标"
     }
   });
@@ -3145,7 +3145,7 @@ ${tr("resetCurrentNotice")}` : "";
     featureToggleHints: {
       progress: "Resume where you left off, progress on work pages",
       history: "History page",
-      "subtitle-marks": "Double-click the subtitle bar, subtitle marks",
+      "subtitle-marks": "Subtitle panel (subtitle button, double-click the bar), subtitle marks",
       favorites: "Following page and stars"
     }
   });
@@ -3154,7 +3154,7 @@ ${tr("resetCurrentNotice")}` : "";
     featureToggleHints: {
       progress: "続きから再生、作品ページの進捗",
       history: "履歴ページ",
-      "subtitle-marks": "字幕バーのダブルクリック、字幕マーク",
+      "subtitle-marks": "字幕パネル（字幕ボタン・字幕バーのダブルクリック）、字幕マーク",
       favorites: "フォローページと星"
     }
   });
@@ -5657,6 +5657,11 @@ ${tr("resetCurrentNotice")}` : "";
     marksNoSubtitles: "这条音轨没有字幕",
     marksChooseSubtitle: "选择字幕文件",
     marksLocalFailed: "这个文件读不出字幕",
+    marksOffset: "时间偏移",
+    marksOffsetHint: "正数让字幕提前出现，负数让字幕推后；每条音轨分别记住",
+    marksOffsetLess: "偏移减 0.3 秒",
+    marksOffsetMore: "偏移加 0.3 秒",
+    marksOffsetValue: "偏移秒数",
     marksSearch: "搜索字幕",
     marksSearchEmpty: "没有找到匹配的字幕",
     marksPin: "标记这一句",
@@ -5685,6 +5690,11 @@ ${tr("resetCurrentNotice")}` : "";
     marksNoSubtitles: "This track has no subtitles",
     marksChooseSubtitle: "Choose subtitle file",
     marksLocalFailed: "Couldn't read subtitles from this file",
+    marksOffset: "Time offset",
+    marksOffsetHint: "Positive shows subtitles earlier, negative later; saved for each track",
+    marksOffsetLess: "Offset −0.3 s",
+    marksOffsetMore: "Offset +0.3 s",
+    marksOffsetValue: "Offset in seconds",
     marksSearch: "Search subtitles",
     marksSearchEmpty: "No matching lines",
     marksPin: "Mark this line",
@@ -5713,6 +5723,11 @@ ${tr("resetCurrentNotice")}` : "";
     marksNoSubtitles: "このトラックには字幕がありません",
     marksChooseSubtitle: "字幕ファイルを選択",
     marksLocalFailed: "このファイルから字幕を読み込めません",
+    marksOffset: "タイミング調整",
+    marksOffsetHint: "プラスで字幕が早く、マイナスで遅く表示されます。トラックごとに保存されます",
+    marksOffsetLess: "調整 −0.3 秒",
+    marksOffsetMore: "調整 +0.3 秒",
+    marksOffsetValue: "調整（秒）",
     marksSearch: "字幕を検索",
     marksSearchEmpty: "一致する字幕がありません",
     marksPin: "この行をマーク",
@@ -6173,7 +6188,7 @@ ${tr("resetCurrentNotice")}` : "";
       if (!track || !Array.isArray(track.availableLyrics)) return [];
       return [{ label: tr("playerLoadSubtitles"), onSelect: () => this.pickLocalSubtitle() }];
     },
-    /*! 同一条音轨有多个字幕文件时，在“字幕”页右上角切换；只有一个时什么都不显示。 */
+    /*! 字幕文件在“字幕”页右上角显示和切换（和网站原来的字幕弹窗一样，只有一个文件时也显示当前文件）。 */
     /*! 网站给的字幕列表是整部作品的；这里只留和这条音轨同名的文件（去掉扩展名比较），
      * 不同文件夹里同名、同内容的只留一个，标签只写能区分它们的部分（语言、格式、文件夹）。 */
     lyricChoices() {
@@ -6262,6 +6277,168 @@ ${tr("resetCurrentNotice")}` : "";
       if (typeof lyric.content === "string" && lyric.content) store.commit("AudioPlayer/SET_LYRIC_CONTENT", { content: lyric.content, forQueueIndex: qi, forSelectedLyricIndex: i });
       progressFeature.syncSubtitles?.("SET_LYRIC_INDEX");
       this.refresh();
+    },
+    /*! 时间偏移：写网站自己的 AudioPlayer.subtitleOffset（网站字幕条、桌面字幕和这个面板都按“字幕时间 − 偏移”换算），
+     * 每条音轨的偏移另存在 aop:subtitle-offsets（只存本机，不进备份和同步）；切换音轨时换成那条音轨存的值，没存过就是 0。 */
+    OFFSET_KEY: "subtitle-offsets",
+    OFFSET_LIMIT: 2e3,
+    applyingOffset: false,
+    siteOffset() {
+      return Number(this.vm?.$store?.state?.AudioPlayer?.subtitleOffset) || 0;
+    },
+    savedOffset(track) {
+      const map = storage.get(this.OFFSET_KEY, {});
+      const value = track && map && typeof map === "object" ? Number(map[track.hash]) : 0;
+      return Number.isFinite(value) ? value : 0;
+    },
+    saveOffset(track, value) {
+      if (!track || typeof track.hash !== "string") return;
+      const old = storage.get(this.OFFSET_KEY, {});
+      const map = old && typeof old === "object" ? { ...old } : {};
+      delete map[track.hash];
+      if (value) map[track.hash] = value;
+      const keys = Object.keys(map);
+      for (const key of keys.slice(0, Math.max(0, keys.length - this.OFFSET_LIMIT))) delete map[key];
+      storage.set(this.OFFSET_KEY, map);
+    },
+    /*! 网站偏移的 mutation 载荷没在真站核对过：先按“新值”提交，读回来不对就直接写 state（Vue 照样响应）。 */
+    applyOffset(value) {
+      const store = this.vm?.$store, ap = store?.state?.AudioPlayer;
+      if (!ap) return;
+      const target = Math.round(value * 100) / 100;
+      if (Math.abs(this.siteOffset() - target) < 1e-6) return;
+      this.applyingOffset = true;
+      try {
+        if (store._mutations?.["AudioPlayer/SET_SUBTITLE_OFFSET"]) store.commit("AudioPlayer/SET_SUBTITLE_OFFSET", target);
+        if (Math.abs(this.siteOffset() - target) > 1e-6) ap.subtitleOffset = target;
+      } catch (err) {
+        console.warn(LOG_PREFIX, "设置字幕偏移失败", err);
+        ap.subtitleOffset = target;
+      } finally {
+        this.applyingOffset = false;
+      }
+      progressFeature.syncSubtitles?.("SET_LYRIC_INDEX");
+    },
+    setOffset(value) {
+      const track = this.track();
+      if (!track || !Number.isFinite(value)) return;
+      const clean = Math.max(-600, Math.min(600, Math.round(value * 100) / 100));
+      this.saveOffset(track, clean);
+      this.applyOffset(clean);
+      this.refresh();
+    },
+    applyTrackOffset() {
+      const track = this.track();
+      if (track) this.applyOffset(this.savedOffset(track));
+    },
+    formatOffset(value) {
+      const rounded = Math.round(value * 100) / 100;
+      const text = rounded.toFixed(Math.abs(rounded * 10 - Math.round(rounded * 10)) < 1e-6 ? 1 : 2);
+      return `${text === "-0.0" ? "0.0" : text}s`;
+    },
+    renderOffset() {
+      const foot = this.parts?.foot;
+      if (!foot) return;
+      const track = this.track();
+      const show = this.tab === "subtitles" && !!track && (this.lines().length > 0 || !!track.availableLyrics?.length);
+      foot.hidden = !show;
+      if (!show) return;
+      if (!this.parts.offsetInput) {
+        const input = el("input", { type: "text", inputmode: "decimal", class: "aop-marks-offset-value", "data-aop-offset-value": "", "aria-label": tr("marksOffsetValue"), title: tr("marksOffsetHint"), autocomplete: "off", spellcheck: "false" });
+        const commit = () => {
+          const value = Number(String(input.value).replace(/[sS秒\s]/g, "").replace(/[−–]/, "-").replace(",", "."));
+          if (Number.isFinite(value)) this.setOffset(value);
+          input.value = this.formatOffset(this.siteOffset());
+        };
+        input.addEventListener("change", commit);
+        input.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commit();
+            input.blur();
+          } else if (event.key === "Escape") {
+            event.stopPropagation();
+            input.value = this.formatOffset(this.siteOffset());
+            input.blur();
+          }
+        });
+        const step = (delta, label, text) => el("button", { type: "button", class: "aop-marks-offset-step", title: tr(label), "aria-label": tr(label), onclick: () => this.setOffset(this.siteOffset() + delta) }, text);
+        foot.replaceChildren(
+          el("span", { class: "aop-marks-offset-label", title: tr("marksOffsetHint") }, tr("marksOffset")),
+          step(-0.3, "marksOffsetLess", "−0.3s"),
+          input,
+          step(0.3, "marksOffsetMore", "+0.3s")
+        );
+        this.parts.offsetInput = input;
+      }
+      const input = this.parts.offsetInput;
+      if (pageWindow.document.activeElement !== input) input.value = this.formatOffset(this.siteOffset());
+    },
+    /*! 网站原来的字幕弹窗（不管从哪里打开：网站按钮、网站字幕条、别的脚本的按钮）一出现就藏起来、用网站自己的方法关掉，改开这个面板。
+     * 认法：弹窗里有 3 个以上 [mm:ss.xx] 时间戳，或者有网站的 ±0.3s 偏移按钮。关不掉的（找不到 QDialog 也找不到关闭按钮）就不动它。 */
+    redirected: new WeakSet(),
+    isSiteSubtitleDialog(dialog) {
+      if (!dialog || dialog.closest("[data-aop-mark-sheet]") || dialog.querySelector("[data-aop-mark-sheet], .aop-dialog, [data-aop-dialog]")) return false;
+      const text = dialog.textContent || "";
+      if (/[-−]\s?0\.3\s?s/.test(text) && /\+\s?0\.3\s?s/.test(text)) return true;
+      const stampPattern = /^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]$/;
+      /*! 只有时间戳时还要对得上正在播的这条音轨的字幕，免得把别的字幕预览当成播放器的字幕弹窗。 */
+      const times = parseSubtitleLines(this.subtitleText()).map((line) => line.t);
+      if (!times.length) return false;
+      let stamps = 0;
+      for (const node of dialog.querySelectorAll("div, span, p, small, time")) {
+        if (node.childElementCount) continue;
+        const match = node.textContent.trim().match(stampPattern);
+        if (!match) continue;
+        const t = Number(match[1]) * 60 + Number(match[2]) + (match[3] ? Number(`0.${match[3]}`) : 0);
+        if (times.some((v) => Math.abs(v - t) < 0.06) && ++stamps >= 3) return true;
+      }
+      return false;
+    },
+    closerOf(dialog) {
+      for (let vm = dialog.__vue__; vm; vm = vm.$parent) {
+        if (vm.$options?.name === "QDialog" && typeof vm.hide === "function") return () => vm.hide();
+      }
+      const inner = [...dialog.querySelectorAll("*")].find((node) => node.__vue__);
+      let depth = 0;
+      for (let c = inner?.__vue__; c && depth < 30; c = c.$parent, depth += 1) {
+        if (c.$options?.name === "QDialog" && typeof c.hide === "function") return () => c.hide();
+      }
+      const close = [...dialog.querySelectorAll(".q-btn, button")].find((b) => b.querySelector(".q-icon")?.textContent.trim() === "close" || b.hasAttribute("v-close-popup"));
+      return close ? () => close.click() : null;
+    },
+    redirectSiteDialog(dialog) {
+      if (this.redirected.has(dialog) || !dialog.isConnected || !this.track()) return;
+      if (!this.isSiteSubtitleDialog(dialog)) return;
+      const closer = this.closerOf(dialog);
+      if (!closer) return;
+      this.redirected.add(dialog);
+      dialog.setAttribute("data-aop-site-subs", "");
+      try {
+        closer();
+      } catch (err) {
+        console.warn(LOG_PREFIX, "关闭网站字幕弹窗失败", err);
+      }
+      if (!this.isOpen) setTimeout(() => {
+        if (!this.isOpen) this.open("subtitles");
+      }, 0);
+    },
+    watchSiteDialogs() {
+      const doc = pageWindow.document;
+      const check = (mutations) => {
+        const dialogs = new Set();
+        for (const mutation of mutations) {
+          for (const node of mutation.addedNodes) {
+            const element = node.nodeType === 1 ? node : node.parentElement;
+            if (!element || element.closest("[data-aop-mark-sheet]")) continue;
+            const dialog = element.closest(".q-dialog") || (element.querySelector ? element.querySelector(".q-dialog") : null);
+            if (dialog) dialogs.add(dialog);
+          }
+        }
+        for (const dialog of dialogs) this.redirectSiteDialog(dialog);
+      };
+      new MutationObserver(check).observe(doc.body, { childList: true, subtree: true });
+      for (const dialog of doc.querySelectorAll(".q-dialog")) this.redirectSiteDialog(dialog);
     },
     pickLocalSubtitle() {
       const input = el("input", { type: "file", accept: ".vtt,.lrc,.srt,text/vtt", hidden: "" });
@@ -6369,6 +6546,7 @@ ${tr("resetCurrentNotice")}` : "";
       const tabs = el("div", { class: "aop-marks-tabs", role: "tablist" });
       const body = el("div", { class: "aop-marks-body" });
       for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) body.addEventListener(type, () => { this.userScrollAt = Date.now(); }, { passive: true });
+      const foot = el("div", { class: "aop-marks-offset", "data-aop-offset": "", hidden: "" });
       const more = el("button", { type: "button", class: "aop-marks-close aop-marks-more", "data-aop-marks-more": "", "aria-haspopup": "menu", title: tr("marksMore"), "aria-label": tr("marksMore") }, markIcon("more"));
       more.addEventListener("click", () => this.openMenu(more));
       const sheet = el("div", { class: "aop-marks-sheet", role: "dialog", "aria-modal": "true", "aria-label": tr("marksTitle") }, [
@@ -6378,9 +6556,10 @@ ${tr("resetCurrentNotice")}` : "";
           el("button", { type: "button", class: "aop-marks-close", title: tr("marksClose"), "aria-label": tr("marksClose"), onclick: () => this.close() }, markIcon("close"))
         ]),
         tabs,
-        body
+        body,
+        foot
       ]);
-      this.parts = { tabs, body, more, search: null, lineList: null };
+      this.parts = { tabs, body, more, foot, offsetInput: null, search: null, lineList: null };
       this.root.replaceChildren(el("div", { class: "aop-marks-backdrop", onclick: () => this.close() }), sheet);
       this.refresh();
     },
@@ -6405,7 +6584,7 @@ ${tr("resetCurrentNotice")}` : "";
       tabs.replaceChildren(tab("subtitles", tr("marksSubtitlesTab")), tab("marks", tr("marksTab", marks.length)));
       if (this.tab === "marks" && marks.length) tabs.append(el("button", { type: "button", class: "aop-marks-delete-all", "data-aop-marks-delete-all": "", onclick: () => this.clearMarks() }, tr("marksDeleteAll")));
       const choices = this.lyricChoices();
-      if (this.tab === "subtitles" && choices.list.length > 1) {
+      if (this.tab === "subtitles" && choices.list.length) {
         const current = choices.list.find((c) => c.i === choices.index);
         const pick = el("button", { type: "button", class: "aop-marks-lyric-pick", "data-aop-lyric-pick": "", "aria-haspopup": "menu", title: tr("marksChooseSubtitle"), "aria-label": tr("marksChooseSubtitle") }, [
           el("span", { class: "aop-marks-lyric-name" }, current ? current.label : tr("marksChooseSubtitle")),
@@ -6418,6 +6597,7 @@ ${tr("resetCurrentNotice")}` : "";
       if (this.tab === "marks") this.renderMarks(body, track, marks);
       else this.renderSubtitles(body, track, marks);
       body.scrollTop = scroll;
+      this.renderOffset();
     },
     markRow(mark) {
       const text = this.lineText(mark.t) || mark.line || mark.note || "";
@@ -6650,12 +6830,14 @@ ${tr("resetCurrentNotice")}` : "";
         const hash = track ? track.hash : null;
         if (hash !== this.hash) {
           this.hash = hash;
+          this.applyTrackOffset();
           if (this.isOpen) {
             if (this.parts?.search) this.parts.search.value = this.query = "";
             this.refresh();
           }
           this.scan();
         }
+        if (mutation.type === "AudioPlayer/SET_SUBTITLE_OFFSET" && !this.applyingOffset && track) this.saveOffset(track, Math.round(this.siteOffset() * 100) / 100);
         if (["AudioPlayer/SET_LYRIC_CONTENT", "AudioPlayer/SET_LYRIC_INDEX", "AudioPlayer/SET_SUBTITLE_OFFSET"].includes(mutation.type)) {
           if (this.isOpen && this.tab === "subtitles") this.refresh();
           this.scan();
@@ -6673,7 +6855,7 @@ ${tr("resetCurrentNotice")}` : "";
         if (this.isOpen) this.build();
         this.scan();
       });
-      /*! 双击（手机上是连点两下）网站底部的字幕条：打开字幕页并定位到当前句。
+      /*! 双击（手机上是连点两下）网站底部的字幕条：打开字幕页并定位到当前句。网站自己的字幕弹窗如果还是被打开了，watchSiteDialogs 会换成这个面板。
        * 字幕条上的单击和双击都不再交给网站，免得弹出网站原来的字幕弹窗。 */
       let lastBarClick = 0;
       const onBar = (event) => {
@@ -6707,6 +6889,8 @@ ${tr("resetCurrentNotice")}` : "";
         this.close();
       });
       new MutationObserver(() => this.scan()).observe(pageWindow.document.body, { childList: true, subtree: true });
+      this.watchSiteDialogs();
+      this.applyTrackOffset();
       if (typeof GM_registerMenuCommand === "function") GM_registerMenuCommand(tr("marksMenu"), () => this.open());
       this.scan();
     }
@@ -6757,6 +6941,15 @@ ${tr("resetCurrentNotice")}` : "";
       .body--dark .aop-marks-marked .aop-marks-pin { color: #90caf9; }
       .aop-marks-lyric-pick { display: inline-flex; align-items: center; gap: 2px; max-width: 220px; margin-left: auto; padding: 0 6px 0 10px; min-height: 32px; border: none; border-radius: 4px; background: none; color: inherit; font-size: 13px; cursor: pointer; }
       .aop-marks-lyric-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .aop-marks-offset { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 8px 14px; border-top: 1px solid rgba(128,128,128,.2); font-size: 13px; }
+      .aop-marks-offset[hidden] { display: none; }
+      .aop-marks-offset-label { margin-right: auto; color: #888; }
+      .aop-marks-offset-step { min-width: 52px; min-height: 32px; padding: 0 8px; border: none; border-radius: 4px; background: none; color: inherit; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; }
+      .aop-marks-offset-step:hover { background: rgba(128,128,128,.12); }
+      .aop-marks-offset-value { box-sizing: border-box; width: 72px; height: 32px; padding: 0 8px; border: 1px solid rgba(128,128,128,.4); border-radius: 4px; background: transparent; color: inherit; font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; }
+      .aop-marks-offset-value:focus { outline: 2px solid #1976d2; outline-offset: -1px; }
+      .body--dark .aop-marks-offset-value:focus { outline-color: #90caf9; }
+      [data-aop-site-subs] { visibility: hidden !important; pointer-events: none !important; }
       .aop-marks-line.aop-marks-current { background: rgba(25,118,210,.08); }
       .aop-marks-line.aop-marks-current .aop-marks-text { color: #1976d2; }
       .body--dark .aop-marks-line.aop-marks-current { background: rgba(144,202,249,.14); }
@@ -6782,6 +6975,7 @@ ${tr("resetCurrentNotice")}` : "";
         .aop-marks-tool { width: 44px; height: 44px; }
         .aop-marks-tab { min-height: 44px; }
         .aop-marks-close { width: 44px; height: 44px; }
+        .aop-marks-offset-step, .aop-marks-offset-value { min-height: 40px; height: 40px; }
         .aop-line-pin { width: 40px; height: 40px; }
         .aop-line-pin-host { padding-right: 46px !important; }
       }
