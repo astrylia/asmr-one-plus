@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         asmr.one plus
 // @namespace    asmr-one-plus
-// @version      2.1.0
+// @version      2.1.1
 // @description  为 asmr.one 提供单人出演筛选、播放进度保存、播放历史、本地关注、字幕标记和数据管理，并补充界面与播放器操作提示；支持通过 GitHub Gist 在多台设备间自动同步，并适配手机屏幕。
 // @match        https://asmr.one/*
 // @match        https://www.asmr.one/*
@@ -28,7 +28,7 @@
 'use strict';
 (() => {
   /*! 脚本版本号，改版本时和上面的 @version 一起改；同步时会记下写数据的版本，用来照顾旧版设备。 */
-  var SCRIPT_VERSION = "2.1.0";
+  var SCRIPT_VERSION = "2.1.1";
   /*! 网站接入与通用 DOM 工具。当前依赖 Vue 2 的 #q-app.__vue__，网站升级框架时需先检查此处。 */
   var LOG_PREFIX = "[asmr.one plus]";
   var log = (...args) => console.log(LOG_PREFIX, ...args);
@@ -6060,7 +6060,7 @@ ${tr("resetCurrentNotice")}` : "";
       const lyric = track?.availableLyrics?.[track.selectedLyricIndex];
       return typeof lyric?.content === "string" ? lyric.content : "";
     },
-    /*! 网站的字幕偏移（播放器里的 ±0.3s 调整）：网站显示和点句跳转都用“字幕时间 − 偏移”，这里一样换算成音频时间。 */
+    /*! 字幕偏移（面板底部的 ±0.3s，写的是网站自己的 subtitleOffset）：网站显示用“字幕时间 − 偏移”，这里一样换算成音频时间，点句跳转也用它。 */
     lines() {
       const text = this.subtitleText();
       const ap = this.vm?.$store?.state?.AudioPlayer;
@@ -6278,8 +6278,9 @@ ${tr("resetCurrentNotice")}` : "";
       progressFeature.syncSubtitles?.("SET_LYRIC_INDEX");
       this.refresh();
     },
-    /*! 时间偏移：写网站自己的 AudioPlayer.subtitleOffset（网站字幕条、桌面字幕和这个面板都按“字幕时间 − 偏移”换算），
-     * 每条音轨的偏移另存在 aop:subtitle-offsets（只存本机，不进备份和同步）；切换音轨时换成那条音轨存的值，没存过就是 0。 */
+    /*! 时间偏移：写网站自己的 AudioPlayer.subtitleOffset，网站字幕条和这个面板都按“字幕时间 − 偏移”换算，正数字幕提前。
+     * 每条音轨的偏移存在 aop:subtitle-offsets（只存本机，不进备份和同步，最多 2000 条，满了先丢最早的）；
+     * 切换音轨时换成那条音轨存的值，没存过就是 0。 */
     OFFSET_KEY: "subtitle-offsets",
     OFFSET_LIMIT: 2e3,
     applyingOffset: false,
@@ -6340,13 +6341,16 @@ ${tr("resetCurrentNotice")}` : "";
       const foot = this.parts?.foot;
       if (!foot) return;
       const track = this.track();
-      const show = this.tab === "subtitles" && !!track && (this.lines().length > 0 || !!track.availableLyrics?.length);
+      /*! 偏移栏只在“字幕”页、这条音轨有字幕时显示。 */
+      const show = this.tab === "subtitles" && !!track && this.lines().length > 0;
       foot.hidden = !show;
       if (!show) return;
       if (!this.parts.offsetInput) {
         const input = el("input", { type: "text", inputmode: "decimal", class: "aop-marks-offset-value", "data-aop-offset-value": "", "aria-label": tr("marksOffsetValue"), title: tr("marksOffsetHint"), autocomplete: "off", spellcheck: "false" });
+        /*! 输入框接受“0.6”“-1.2s”“+0,5”这类写法；清空或写错就恢复成当前值，不改偏移。 */
         const commit = () => {
-          const value = Number(String(input.value).replace(/[sS秒\s]/g, "").replace(/[−–]/, "-").replace(",", "."));
+          const raw = String(input.value).replace(/[sS秒\s]/g, "").replace(/[−–]/, "-").replace(",", ".");
+          const value = raw ? Number(raw) : NaN;
           if (Number.isFinite(value)) this.setOffset(value);
           input.value = this.formatOffset(this.siteOffset());
         };
@@ -6375,26 +6379,30 @@ ${tr("resetCurrentNotice")}` : "";
       if (pageWindow.document.activeElement !== input) input.value = this.formatOffset(this.siteOffset());
     },
     /*! 网站原来的字幕弹窗（不管从哪里打开：网站按钮、网站字幕条、别的脚本的按钮）一出现就藏起来、用网站自己的方法关掉，改开这个面板。
-     * 认法：弹窗里有 3 个以上 [mm:ss.xx] 时间戳，或者有网站的 ±0.3s 偏移按钮。关不掉的（找不到 QDialog 也找不到关闭按钮）就不动它。 */
+     * 认法：弹窗里有网站的 -0.3s 和 +0.3s 偏移按钮，或者有 3 个以上 [mm:ss.xx] 时间戳对得上正在播的字幕。
+     * 关不掉的（找不到 QDialog，也找不到关闭按钮）就不动它，网站弹窗照常显示。 */
     redirected: new WeakSet(),
     isSiteSubtitleDialog(dialog) {
-      if (!dialog || dialog.closest("[data-aop-mark-sheet]") || dialog.querySelector("[data-aop-mark-sheet], .aop-dialog, [data-aop-dialog]")) return false;
+      /*! 脚本自己的确认框（uiDialog，类名 aop-dialog）也是 Quasar 弹窗，先排除。 */
+      if (!dialog || dialog.matches(".aop-dialog") || dialog.querySelector(".aop-dialog, [data-aop-mark-sheet]")) return false;
       const text = dialog.textContent || "";
       if (/[-−]\s?0\.3\s?s/.test(text) && /\+\s?0\.3\s?s/.test(text)) return true;
       const stampPattern = /^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]$/;
-      /*! 只有时间戳时还要对得上正在播的这条音轨的字幕，免得把别的字幕预览当成播放器的字幕弹窗。 */
-      const times = parseSubtitleLines(this.subtitleText()).map((line) => line.t);
-      if (!times.length) return false;
+      /*! 只有时间戳时还要对得上正在播的字幕，免得把别的字幕预览当成播放器的字幕弹窗。网站弹窗显示的是原始时间，面板的句子减过偏移。 */
+      const lines = this.lines(), offset = this.siteOffset();
+      if (!lines.length) return false;
       let stamps = 0;
       for (const node of dialog.querySelectorAll("div, span, p, small, time")) {
         if (node.childElementCount) continue;
         const match = node.textContent.trim().match(stampPattern);
         if (!match) continue;
         const t = Number(match[1]) * 60 + Number(match[2]) + (match[3] ? Number(`0.${match[3]}`) : 0);
-        if (times.some((v) => Math.abs(v - t) < 0.06) && ++stamps >= 3) return true;
+        const at = Math.max(0, t - offset);
+        if (lines.some((line) => Math.abs(line.t - at) < 0.06) && ++stamps >= 3) return true;
       }
       return false;
     },
+    /*! 关网站弹窗的办法：优先调 QDialog 的 hide()（.q-dialog 是 QDialog 挂到 body 上的那层，组件在它的上级），其次点弹窗里的关闭按钮。 */
     closerOf(dialog) {
       for (let vm = dialog.__vue__; vm; vm = vm.$parent) {
         if (vm.$options?.name === "QDialog" && typeof vm.hide === "function") return () => vm.hide();
@@ -6404,7 +6412,7 @@ ${tr("resetCurrentNotice")}` : "";
       for (let c = inner?.__vue__; c && depth < 30; c = c.$parent, depth += 1) {
         if (c.$options?.name === "QDialog" && typeof c.hide === "function") return () => c.hide();
       }
-      const close = [...dialog.querySelectorAll(".q-btn, button")].find((b) => b.querySelector(".q-icon")?.textContent.trim() === "close" || b.hasAttribute("v-close-popup"));
+      const close = [...dialog.querySelectorAll(".q-btn, button")].find((b) => b.querySelector(".q-icon")?.textContent.trim() === "close");
       return close ? () => close.click() : null;
     },
     redirectSiteDialog(dialog) {
@@ -6755,7 +6763,7 @@ ${tr("resetCurrentNotice")}` : "";
         if (button.dataset.count !== String(count)) button.dataset.count = String(count);
       }
     },
-    /*! 网站自己的字幕面板：在每句旁边加一个书签按钮，点一下标记/取消，不会跳转。
+    /*! 网站自己的字幕弹窗没被换掉时（关不掉，或者字幕标记以外的原因留下来）的后备：在每句旁边加一个书签按钮，点一下标记/取消，不会跳转。
      * 面板结构未知时（找不到 3 个以上 [mm:ss.xx] 时间戳）什么都不做。 */
     enhanceSitePanels() {
       const track = this.track();
@@ -6763,7 +6771,7 @@ ${tr("resetCurrentNotice")}` : "";
       const marks = marksStore.forTrack(track);
       const stampPattern = /^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]$/;
       for (const dialog of pageWindow.document.querySelectorAll(".q-dialog")) {
-        if (dialog.querySelector("[data-aop-mark-sheet]")) continue;
+        if (dialog.querySelector("[data-aop-mark-sheet]") || dialog.hasAttribute("data-aop-site-subs")) continue;
         const stamps = [];
         for (const node of dialog.querySelectorAll("div, span, p, small, time")) {
           if (node.childElementCount || node.closest("[data-aop-line-pin]")) continue;
@@ -6837,7 +6845,8 @@ ${tr("resetCurrentNotice")}` : "";
           }
           this.scan();
         }
-        if (mutation.type === "AudioPlayer/SET_SUBTITLE_OFFSET" && !this.applyingOffset && track) this.saveOffset(track, Math.round(this.siteOffset() * 100) / 100);
+        /*! 偏移只从这个面板改。网站或别的脚本改了（比如网站换音轨时自己清零），换回这条音轨存的值，不当成用户设的值记下来。 */
+        if (mutation.type === "AudioPlayer/SET_SUBTITLE_OFFSET" && !this.applyingOffset) this.applyTrackOffset();
         if (["AudioPlayer/SET_LYRIC_CONTENT", "AudioPlayer/SET_LYRIC_INDEX", "AudioPlayer/SET_SUBTITLE_OFFSET"].includes(mutation.type)) {
           if (this.isOpen && this.tab === "subtitles") this.refresh();
           this.scan();
@@ -6855,8 +6864,8 @@ ${tr("resetCurrentNotice")}` : "";
         if (this.isOpen) this.build();
         this.scan();
       });
-      /*! 双击（手机上是连点两下）网站底部的字幕条：打开字幕页并定位到当前句。网站自己的字幕弹窗如果还是被打开了，watchSiteDialogs 会换成这个面板。
-       * 字幕条上的单击和双击都不再交给网站，免得弹出网站原来的字幕弹窗。 */
+      /*! 双击（手机上是连点两下）网站底部的字幕条：打开字幕页并定位到当前句。
+       * 字幕条上的单击和双击都不再交给网站，免得弹出网站原来的字幕弹窗；漏过去的由 watchSiteDialogs 换成这个面板。 */
       let lastBarClick = 0;
       const onBar = (event) => {
         if (event.button !== 0 || !(event.target instanceof pageWindow.Element)) return false;
@@ -6890,6 +6899,7 @@ ${tr("resetCurrentNotice")}` : "";
       });
       new MutationObserver(() => this.scan()).observe(pageWindow.document.body, { childList: true, subtree: true });
       this.watchSiteDialogs();
+      /*! 启动时把偏移设成当前音轨存的值（没存过是 0）。 */
       this.applyTrackOffset();
       if (typeof GM_registerMenuCommand === "function") GM_registerMenuCommand(tr("marksMenu"), () => this.open());
       this.scan();
