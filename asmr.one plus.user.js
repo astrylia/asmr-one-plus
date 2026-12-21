@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         asmr.one plus
 // @namespace    asmr-one-plus
-// @version      2.1.1
+// @version      2.1.2
 // @description  为 asmr.one 提供单人出演筛选、播放进度保存、播放历史、本地关注、字幕标记和数据管理，并补充界面与播放器操作提示；支持通过 GitHub Gist 在多台设备间自动同步，并适配手机屏幕。
 // @match        https://asmr.one/*
 // @match        https://www.asmr.one/*
@@ -28,7 +28,7 @@
 'use strict';
 (() => {
   /*! 脚本版本号，改版本时和上面的 @version 一起改；同步时会记下写数据的版本，用来照顾旧版设备。 */
-  var SCRIPT_VERSION = "2.1.1";
+  var SCRIPT_VERSION = "2.1.2";
   /*! 网站接入与通用 DOM 工具。当前依赖 Vue 2 的 #q-app.__vue__，网站升级框架时需先检查此处。 */
   var LOG_PREFIX = "[asmr.one plus]";
   var log = (...args) => console.log(LOG_PREFIX, ...args);
@@ -4182,6 +4182,58 @@ ${tr("resetCurrentNotice")}` : "";
       }
     }
   };
+  /*! 熄屏连播：网站换下一条时先停下再换地址。Android 版 Firefox 一看到停了就撤掉后台播放用的前台服务，
+   * 熄屏时系统又不准它重新开，过几分钟手机深度休眠时 Firefox 会被整个冻结、断音。
+   * 这里把网站的播放状态同步到 navigator.mediaSession.playbackState：声明为 playing 时，
+   * 浏览器按“播放中”处理，即使这一刻没有音频在放。一条自然播完、网站要接着放下一条的空档里保持 playing，
+   * 等下一条真正开播；用户暂停、最后一条放完或等太久没接上，才标成 paused。 */
+  var CONTINUE_GAP_MS = 6e4;
+  var backgroundPlaybackFeature = {
+    name: "background-playback",
+    init(vm) {
+      const session = pageWindow.navigator.mediaSession;
+      if (!session || !("playbackState" in session)) return;
+      const store = vm.$store;
+      let gapTimer = null;
+      const set = (state) => {
+        clearTimeout(gapTimer);
+        gapTimer = null;
+        try {
+          if (session.playbackState !== state) session.playbackState = state;
+        } catch (err) {
+          console.error(LOG_PREFIX, "设置 mediaSession.playbackState 失败", err);
+        }
+      };
+      const media = () => {
+        const list = pageWindow.document.querySelectorAll("audio");
+        return list.length === 1 ? list[0] : null;
+      };
+      /*! 网站在一条放完时先提交 ON_PAUSE，再提交 NEXT_TRACK；这时音频停在结尾，队列序号还是刚放完的那一条。 */
+      const endedNaturally = (player) => {
+        const audio = media();
+        if (audio && (audio.ended || audio.duration > 0 && audio.currentTime >= audio.duration - 1)) return true;
+        return player.duration > 0 && player.currentTime >= player.duration - 1;
+      };
+      const hasNext = (player) => {
+        if ((player.playMode?.name || "order") !== "order") return true;
+        return player.queueIndex < (player.queue?.length || 0) - 1;
+      };
+      store.subscribe((mutation, state) => {
+        const player = state.AudioPlayer;
+        if (mutation.type === "AudioPlayer/ON_PLAY") set("playing");
+        else if (mutation.type === "AudioPlayer/EMPTY_QUEUE") set("none");
+        else if (mutation.type === "AudioPlayer/ON_PAUSE") {
+          if (session.playbackState !== "playing" || !endedNaturally(player) || !hasNext(player)) return set("paused");
+          clearTimeout(gapTimer);
+          gapTimer = setTimeout(() => {
+            gapTimer = null;
+            if (!store.state.AudioPlayer.playing) set("paused");
+          }, CONTINUE_GAP_MS);
+        }
+      });
+      if (store.state.AudioPlayer.playing) set("playing");
+    }
+  };
   var playlistRemoveFeature = {
     name: "playlist-remove-guard",
     init(vm) {
@@ -7652,7 +7704,7 @@ html[data-asmr-one-plus-version] body .aop-marks-more[hidden] { display: none; }
   "use strict";
   function main() {
     if (pageWindow.location.protocol !== "https:" || !Object.hasOwn(SITE_API_KEYS, siteHost)) return;
-    const features = [siteRenameFeature, progressFeature, marksFeature, favoritesFeature, soloWorksFeature, playlistRemoveFeature, playerHintsFeature, pipLyricsFeature, dataManagementFeature, mobileLayoutFeature, syncFeature];
+    const features = [siteRenameFeature, progressFeature, backgroundPlaybackFeature, marksFeature, favoritesFeature, soloWorksFeature, playlistRemoveFeature, playerHintsFeature, pipLyricsFeature, dataManagementFeature, mobileLayoutFeature, syncFeature];
     pageWindow.document.documentElement.setAttribute("data-asmr-one-plus-version", SCRIPT_VERSION);
     storage.remove(LEGACY_CONTINUE_HIDDEN_KEY);
     for (const key of ["lyric-card-pos", "lyric-card-pos2", "lyric-bar-selector"]) storage.remove(key);
