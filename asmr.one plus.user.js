@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         asmr.one plus
 // @namespace    asmr-one-plus
-// @version      2.1.2
+// @version      2.2.0
 // @description  为 asmr.one 提供单人出演筛选、播放进度保存、播放历史、本地关注、字幕标记和数据管理，并补充界面与播放器操作提示；支持通过 GitHub Gist 在多台设备间自动同步，并适配手机屏幕。
 // @match        https://asmr.one/*
 // @match        https://www.asmr.one/*
@@ -28,7 +28,7 @@
 'use strict';
 (() => {
   /*! 脚本版本号，改版本时和上面的 @version 一起改；同步时会记下写数据的版本，用来照顾旧版设备。 */
-  var SCRIPT_VERSION = "2.1.2";
+  var SCRIPT_VERSION = "2.2.0";
   /*! 网站接入与通用 DOM 工具。当前依赖 Vue 2 的 #q-app.__vue__，网站升级框架时需先检查此处。 */
   var LOG_PREFIX = "[asmr.one plus]";
   var log = (...args) => console.log(LOG_PREFIX, ...args);
@@ -40,15 +40,22 @@
     "asmr-300.com": "mirror-300"
   });
   var siteHost = pageWindow.location.hostname.toLowerCase().replace(/^www\./, "");
-  function waitForApp(timeoutMs = 15e3) {
-    return new Promise((resolve, reject) => {
+  /*! 一直等到网站启动，不设期限：网速慢时网站可能十几秒后才出来，提前放弃的话脚本的所有功能（包括“仅单人出演”）都不会出现，只能刷新。
+   * 前 15 秒每 0.2 秒看一次，之后每秒看一次。 */
+  function waitForApp(slowAfterMs = 15e3) {
+    return new Promise((resolve) => {
       const started = Date.now();
+      let warned = false;
       (function poll() {
         const el2 = pageWindow.document.querySelector("#q-app");
         const vm = el2 && el2.__vue__;
         if (vm && vm.$store) return resolve(vm);
-        if (Date.now() - started > timeoutMs) return reject(new Error("找不到 #q-app 的 Vue 实例"));
-        setTimeout(poll, 200);
+        const slow = Date.now() - started > slowAfterMs;
+        if (slow && !warned) {
+          warned = true;
+          console.warn(LOG_PREFIX, "网站还没启动，继续等待");
+        }
+        setTimeout(poll, slow ? 1e3 : 200);
       })();
     });
   }
@@ -3002,7 +3009,10 @@ ${tr("resetCurrentNotice")}` : "";
   }
   function worksOwner(heading) {
     for (let node = heading; node; node = node.parentElement) {
-      for (let owner = node.__vue__; owner; owner = owner.$parent) {
+      /*! 列表页外面套着 keep-alive，两者共用一个根元素，__vue__ 指向最后更新的那个；从最里层的组件找起，外层单独更新过也能找到列表页。 */
+      let inner = node.__vue__;
+      while (inner?._vnode?.componentInstance) inner = inner._vnode.componentInstance;
+      for (let owner = inner; owner; owner = owner.$parent) {
         if (owner.$options?.name === "Works" && typeof owner.$options.methods?.makeMainRequest === "function" && typeof owner.requestWorksQueue === "function" && typeof owner.$axios?.CancelToken?.source === "function") return owner;
       }
     }
@@ -3806,7 +3816,9 @@ ${tr("resetCurrentNotice")}` : "";
       .aop-directory-entry:hover .aop-directory-star,
       .aop-directory-entry:focus-within .aop-directory-star { opacity: 1; }
       @media (hover: none), (pointer: coarse) { .aop-star.aop-directory-star { opacity: 1; } }
-      .aop-search-star { font-size: 24px; margin-left: 4px; }
+      .aop-star.aop-search-star { position: relative; flex: none; width: 1em; height: 1em; padding: 0; margin: 0 .15em 0 0; font-size: .9em; }
+      .aop-star.aop-search-star:not(.aop-on) { color: inherit; opacity: .75; }
+      .aop-star.aop-search-star::after { content: ""; position: absolute; inset: -13px; }
       .aop-star.aop-floating-star { display: inline-flex; align-items: center; justify-content: center; width: .95em; height: .95em;
         padding: 0; margin: 0 .3em 0 0; border: 0; background: none; box-shadow: none; color: #ffb300; font-size: 1em; line-height: 1;
         vertical-align: -.12em; pointer-events: none; flex: none; }
@@ -3961,6 +3973,7 @@ ${tr("resetCurrentNotice")}` : "";
           for (const old of menu.querySelectorAll("[data-aop-follow-menu]")) old.remove();
           continue;
         }
+        renameFilterItem(list);
         const { searchType: type, searchContent: name } = context.owner.$props;
         const item = this.item(type, name, context.owner.$el);
         this.reconcile(type, item);
@@ -4014,12 +4027,13 @@ ${tr("resetCurrentNotice")}` : "";
       if (existing && existing.dataset.key === key) return;
       if (existing) existing.remove();
       if (!match) return;
-      const chip = page.querySelector("h1.text-h5 > span.inline-block");
+      const chip = page.querySelector("h1.text-h5 > span.inline-block .q-chip__content");
       if (!chip) return;
       const [, type, name] = match;
       const star = this.star(type, { id: name, name }, "aop-search-star");
       star.dataset.key = key;
-      chip.after(star);
+      /*! 放进标签框里、名字前面，和作品页的标签一样，星标、名字和 × 是一个整体，不会被拆到两行。 */
+      chip.prepend(star);
     }
   };
   var DIRECTORY_TYPES = { "/vas": "va", "/tags": "tag", "/circles": "circle" };
@@ -4087,6 +4101,13 @@ ${tr("resetCurrentNotice")}` : "";
       }
     }
   };
+  /*! 网站标签菜单里的“过滤”其实是把标签追加到当前搜索，容易看成排除，改叫“筛选”。只改文字，不动点击。 */
+  function renameFilterItem(list) {
+    const walker = list.ownerDocument.createTreeWalker(list, 4);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (/^[^\p{L}\p{N}]*过滤\s*$/u.test(node.data)) node.data = node.data.replace("过滤", "筛选");
+    }
+  }
   function searchMenuContext(menu) {
     for (const node of [menu, ...menu.querySelectorAll("*")]) {
       let controller = null;
@@ -7257,7 +7278,7 @@ ${tr("resetCurrentNotice")}` : "";
   var mobileLayoutFeature = {
     name: "mobile-layout",
     init() {
-      GM_addStyle("\n/* ============ 窄屏布局（≤700px） ============ */\n@media (max-width: 700px) {\n  /* 脚本页面整体：更窄的边距，底部给播放器和手势条留空间 */\n  html[data-asmr-one-plus-version] .aop-page {\n    padding: 12px 12px calc(140px + env(safe-area-inset-bottom, 0px));\n  }\n  html[data-asmr-one-plus-version] .aop-head {\n    flex-wrap: wrap;\n    align-items: center;\n    row-gap: 4px;\n    margin-bottom: 12px;\n  }\n  html[data-asmr-one-plus-version] .aop-head h1 { font-size: 20px; line-height: 28px; }\n  html[data-asmr-one-plus-version] .aop-date-group { margin: 16px 4px 6px; }\n\n  /* ---- 播放历史：封面 + 信息两列，按钮放在信息下方靠右，卡片更矮，一屏能看到更多条 ---- */\n  html[data-asmr-one-plus-version] .aop-row {\n    display: grid;\n    grid-template-columns: 80px minmax(0, 1fr);\n    gap: 10px 12px;\n    padding: 12px;\n  }\n  html[data-asmr-one-plus-version] .aop-cover { width: 80px; height: 60px; }\n  html[data-asmr-one-plus-version] .aop-info { gap: 3px; }\n  html[data-asmr-one-plus-version] .aop-title {\n    white-space: normal;\n    display: -webkit-box;\n    -webkit-box-orient: vertical;\n    -webkit-line-clamp: 2;\n    line-clamp: 2;\n    overflow: hidden;\n    font-size: 14px;\n    line-height: 1.4;\n    overflow-wrap: anywhere;\n  }\n  html[data-asmr-one-plus-version] .aop-sub { font-size: 12px; }\n  html[data-asmr-one-plus-version] .aop-row .aop-progress { gap: 8px; }\n  html[data-asmr-one-plus-version] .aop-row .aop-bar { flex: 1 1 auto; min-width: 40px; }\n  html[data-asmr-one-plus-version] .aop-row .aop-time { flex: none; }\n  html[data-asmr-one-plus-version] .aop-row .aop-cover { grid-row: 1 / span 2; align-self: start; }\n  html[data-asmr-one-plus-version] .aop-actions {\n    grid-column: 2;\n    width: auto;\n    justify-content: flex-end;\n    gap: 8px;\n  }\n  html[data-asmr-one-plus-version] .aop-actions .aop-resume, html[data-asmr-one-plus-version] .aop-actions .aop-flat { flex: none; }\n\n  /* 原脚本的备用浮层（网站路由不可用时才出现）：改成底部抽屉 */\n  html[data-asmr-one-plus-version] .aop-panel {\n    top: auto;\n    bottom: 0;\n    left: 0;\n    right: 0;\n    transform: none;\n    width: auto;\n    max-width: none;\n    max-height: 85vh;\n    border-radius: 12px 12px 0 0;\n    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));\n  }\n\n  /* ---- 我的关注 ---- */\n  /* 标签页不换行，放不下时可以左右滑动，不撑破页面 */\n  html[data-asmr-one-plus-version] .aop-tabs {\n    flex-wrap: nowrap;\n    overflow-x: auto;\n    overflow-y: hidden;\n    scrollbar-width: none;\n    gap: 0;\n    margin-bottom: 12px;\n  }\n  html[data-asmr-one-plus-version] .aop-tabs::-webkit-scrollbar { display: none; }\n  html[data-asmr-one-plus-version] .aop-tab { flex: 0 0 auto; padding: 10px 12px; margin-bottom: 0; white-space: nowrap; }\n  html[data-asmr-one-plus-version] .aop-refresh { flex: none; }\n\n  html[data-asmr-one-plus-version] .aop-group { padding: 10px 10px 12px; margin-bottom: 14px; }\n  /* 分组标题行：分组名和工具按钮放不下时，按钮换到下一行靠右 */\n  html[data-asmr-one-plus-version] .aop-group-head { flex-wrap: wrap; row-gap: 6px; }\n  html[data-asmr-one-plus-version] .aop-group-name { min-width: 0; overflow-wrap: anywhere; }\n  html[data-asmr-one-plus-version] .aop-group-tools {\n    flex-wrap: wrap;\n    justify-content: flex-end;\n    gap: 4px;\n    max-width: 100%;\n  }\n\n  /* 关注项：长名字截断，不让单个关注项超出屏幕 */\n  html[data-asmr-one-plus-version] .aop-chips { gap: 8px; }\n  html[data-asmr-one-plus-version] .aop-chip { max-width: 100%; min-width: 0; box-sizing: border-box; }\n  html[data-asmr-one-plus-version] .aop-chip-name {\n    min-width: 0;\n    overflow: hidden;\n    text-overflow: ellipsis;\n    white-space: nowrap;\n  }\n\n  /* ---- 单人出演按钮所在的工具栏：放不下时换行 ---- */\n  html[data-asmr-one-plus-version] .row.aop-solo-toolbar { flex-wrap: wrap; }\n  html[data-asmr-one-plus-version] .aop-solo-works { padding: 0 10px; }\n\n  /* ---- 数据管理：按钮铺满一行，备份菜单改为在按钮下方展开，不会被屏幕边缘裁掉 ---- */\n  html[data-asmr-one-plus-version] .aop-data-actions { width: 100%; flex-direction: column; align-items: stretch; }\n  html[data-asmr-one-plus-version] .aop-data-actions > * { width: 100%; }\n  html[data-asmr-one-plus-version] .aop-data-actions .aop-data-button { width: 100%; }\n  html[data-asmr-one-plus-version] .aop-data-actions .aop-backup-menu {\n    position: static;\n    width: auto;\n    max-width: none;\n    margin-top: 6px;\n    box-shadow: none;\n    border: 1px solid rgba(128, 128, 128, .3);\n  }\n}\n\n/* ============ 作品页音轨进度提示（≤600px） ============ */\n/* 原脚本在窄屏只隐藏进度条，“上次 xx:xx”和“清除进度”仍挤在标题右边。\n   这里改成在音轨标题下方单独一行，标题保持完整宽度，进度条也重新显示。\n   需要浏览器支持 :has()（Firefox 121 及以上）；不支持时保持原脚本的样子。 */\n@supports selector(:has(*)) {\n  @media (max-width: 600px) {\n    html[data-asmr-one-plus-version] #work-tree .q-item:has(> .aop-track-hint) { flex-wrap: wrap; }\n    html[data-asmr-one-plus-version] #work-tree .q-item > .aop-track-hint {\n      flex: 1 0 100%;\n      box-sizing: border-box;\n      margin: 2px 0 0;\n      padding-left: 56px;\n      gap: 10px;\n    }\n    html[data-asmr-one-plus-version] #work-tree .q-item > .aop-track-hint .aop-bar {\n      display: block;\n      flex: 1 1 auto;\n      width: auto;\n      max-width: 180px;\n    }\n    html[data-asmr-one-plus-version] #work-tree .q-item > .aop-track-hint .aop-track-clear { margin-left: auto; }\n  }\n}\n\n/* ============ 触屏：加大点击区域 ============ */\n@media (hover: none), (pointer: coarse) {\n  /* 通用按钮（继续播放、删除、清空历史、关闭等） */\n  html[data-asmr-one-plus-version] .aop-btn {\n    min-height: 40px;\n    padding: 8px 16px;\n    font-size: 14px;\n    -webkit-tap-highlight-color: transparent;\n  }\n  /* 原来的“删除”“清空历史”是无边框灰字，手机上不像按钮，加一圈细边框 */\n  html[data-asmr-one-plus-version] .aop-head .aop-btn.aop-flat,\n  html[data-asmr-one-plus-version] .aop-actions .aop-btn.aop-flat {\n    border: 1px solid rgba(128, 128, 128, .4);\n  }\n  html[data-asmr-one-plus-version] .aop-backup-menu .aop-btn { min-height: 44px; border: none; }\n  /* 历史卡片里的按钮稍矮一些，仍然好点 */\n  html[data-asmr-one-plus-version] .aop-row .aop-actions .aop-btn { min-height: 36px; padding: 6px 16px; }\n  html[data-asmr-one-plus-version] .aop-data-actions .aop-data-button { min-height: 44px; }\n\n  /* 触屏没有悬停，去掉点按后残留的悬停底色 */\n  html[data-asmr-one-plus-version] .aop-row:hover { background: none; }\n\n  /* 关注页标签、刷新、分组工具 */\n  html[data-asmr-one-plus-version] .aop-tab { min-height: 44px; }\n  html[data-asmr-one-plus-version] .aop-refresh {\n    display: inline-flex;\n    align-items: center;\n    justify-content: center;\n    min-width: 44px;\n    min-height: 44px;\n    padding: 0;\n    font-size: 18px;\n  }\n  html[data-asmr-one-plus-version] .aop-group-tools button {\n    min-height: 36px;\n    padding: 6px 10px;\n    font-size: 14px;\n    border-radius: 4px;\n  }\n  html[data-asmr-one-plus-version] .aop-add-group {\n    min-height: 44px;\n    padding: 8px 12px;\n    font-size: 14px;\n  }\n\n  /* 关注项：名字、移动分组、取消关注都放大到手指能点准 */\n  html[data-asmr-one-plus-version] .aop-chip { min-height: 40px; gap: 2px; padding: 0 2px 0 12px; }\n  html[data-asmr-one-plus-version] .aop-chip-name { padding: 10px 4px 10px 0; }\n  html[data-asmr-one-plus-version] .aop-chip-move {\n    width: 32px;\n    min-width: 32px;\n    max-width: 32px;\n    flex: 0 0 32px;\n    height: 36px;\n    opacity: 1;\n  }\n  html[data-asmr-one-plus-version] .aop-chip-x {\n    display: inline-flex;\n    align-items: center;\n    justify-content: center;\n    min-width: 36px;\n    min-height: 36px;\n    padding: 0;\n    border-radius: 50%;\n    font-size: 20px;\n  }\n\n  /* 作品页音轨的“清除进度”按钮 */\n  html[data-asmr-one-plus-version] .aop-track-clear { min-height: 36px; padding: 6px 12px; }\n\n  /* 单人出演开关 */\n  html[data-asmr-one-plus-version] .aop-solo-works { min-height: 40px; }\n\n  /* 星标：\n     - 声优/标签/社团目录里的星标放大，用负外边距避免把列表行撑高；\n     - 搜索标题旁的星标放大到 44px；\n     - 作品页标签角上的星标稍微放大并往外移，少挡标签文字，\n       再用一圈透明区域扩大可点范围。 */\n  html[data-asmr-one-plus-version] .aop-star.aop-directory-star {\n    width: 32px;\n    height: 32px;\n    margin: -6px 0 -6px 4px;\n    font-size: 20px;\n  }\n  html[data-asmr-one-plus-version] .aop-star.aop-search-star {\n    min-width: 44px;\n    min-height: 44px;\n    margin-left: 0;\n  }\n  html[data-asmr-one-plus-version] .aop-star.aop-floating-star {\n    width: 22px;\n    height: 22px;\n    font-size: 16px;\n  }\n  html[data-asmr-one-plus-version] .aop-star.aop-floating-star::after {\n    content: \"\";\n    position: absolute;\n    inset: -6px;\n    border-radius: 50%;\n  }\n}");
+      GM_addStyle("\n/* ============ 窄屏布局（≤700px） ============ */\n@media (max-width: 700px) {\n  /* 脚本页面整体：更窄的边距，底部给播放器和手势条留空间 */\n  html[data-asmr-one-plus-version] .aop-page {\n    padding: 12px 12px calc(140px + env(safe-area-inset-bottom, 0px));\n  }\n  html[data-asmr-one-plus-version] .aop-head {\n    flex-wrap: wrap;\n    align-items: center;\n    row-gap: 4px;\n    margin-bottom: 12px;\n  }\n  html[data-asmr-one-plus-version] .aop-head h1 { font-size: 20px; line-height: 28px; }\n  html[data-asmr-one-plus-version] .aop-date-group { margin: 16px 4px 6px; }\n\n  /* ---- 播放历史：封面 + 信息两列，按钮放在信息下方靠右，卡片更矮，一屏能看到更多条 ---- */\n  html[data-asmr-one-plus-version] .aop-row {\n    display: grid;\n    grid-template-columns: 80px minmax(0, 1fr);\n    gap: 10px 12px;\n    padding: 12px;\n  }\n  html[data-asmr-one-plus-version] .aop-cover { width: 80px; height: 60px; }\n  html[data-asmr-one-plus-version] .aop-info { gap: 3px; }\n  html[data-asmr-one-plus-version] .aop-title {\n    white-space: normal;\n    display: -webkit-box;\n    -webkit-box-orient: vertical;\n    -webkit-line-clamp: 2;\n    line-clamp: 2;\n    overflow: hidden;\n    font-size: 14px;\n    line-height: 1.4;\n    overflow-wrap: anywhere;\n  }\n  html[data-asmr-one-plus-version] .aop-sub { font-size: 12px; }\n  html[data-asmr-one-plus-version] .aop-row .aop-progress { gap: 8px; }\n  html[data-asmr-one-plus-version] .aop-row .aop-bar { flex: 1 1 auto; min-width: 40px; }\n  html[data-asmr-one-plus-version] .aop-row .aop-time { flex: none; }\n  html[data-asmr-one-plus-version] .aop-row .aop-cover { grid-row: 1 / span 2; align-self: start; }\n  html[data-asmr-one-plus-version] .aop-actions {\n    grid-column: 2;\n    width: auto;\n    justify-content: flex-end;\n    gap: 8px;\n  }\n  html[data-asmr-one-plus-version] .aop-actions .aop-resume, html[data-asmr-one-plus-version] .aop-actions .aop-flat { flex: none; }\n\n  /* 原脚本的备用浮层（网站路由不可用时才出现）：改成底部抽屉 */\n  html[data-asmr-one-plus-version] .aop-panel {\n    top: auto;\n    bottom: 0;\n    left: 0;\n    right: 0;\n    transform: none;\n    width: auto;\n    max-width: none;\n    max-height: 85vh;\n    border-radius: 12px 12px 0 0;\n    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));\n  }\n\n  /* ---- 我的关注 ---- */\n  /* 标签页不换行，放不下时可以左右滑动，不撑破页面 */\n  html[data-asmr-one-plus-version] .aop-tabs {\n    flex-wrap: nowrap;\n    overflow-x: auto;\n    overflow-y: hidden;\n    scrollbar-width: none;\n    gap: 0;\n    margin-bottom: 12px;\n  }\n  html[data-asmr-one-plus-version] .aop-tabs::-webkit-scrollbar { display: none; }\n  html[data-asmr-one-plus-version] .aop-tab { flex: 0 0 auto; padding: 10px 12px; margin-bottom: 0; white-space: nowrap; }\n  html[data-asmr-one-plus-version] .aop-refresh { flex: none; }\n\n  html[data-asmr-one-plus-version] .aop-group { padding: 10px 10px 12px; margin-bottom: 14px; }\n  /* 分组标题行：分组名和工具按钮放不下时，按钮换到下一行靠右 */\n  html[data-asmr-one-plus-version] .aop-group-head { flex-wrap: wrap; row-gap: 6px; }\n  html[data-asmr-one-plus-version] .aop-group-name { min-width: 0; overflow-wrap: anywhere; }\n  html[data-asmr-one-plus-version] .aop-group-tools {\n    flex-wrap: wrap;\n    justify-content: flex-end;\n    gap: 4px;\n    max-width: 100%;\n  }\n\n  /* 关注项：长名字截断，不让单个关注项超出屏幕 */\n  html[data-asmr-one-plus-version] .aop-chips { gap: 8px; }\n  html[data-asmr-one-plus-version] .aop-chip { max-width: 100%; min-width: 0; box-sizing: border-box; }\n  html[data-asmr-one-plus-version] .aop-chip-name {\n    min-width: 0;\n    overflow: hidden;\n    text-overflow: ellipsis;\n    white-space: nowrap;\n  }\n\n  /* ---- 单人出演按钮所在的工具栏：放不下时换行 ---- */\n  html[data-asmr-one-plus-version] .row.aop-solo-toolbar { flex-wrap: wrap; }\n  html[data-asmr-one-plus-version] .aop-solo-works { padding: 0 10px; }\n\n  /* ---- 数据管理：按钮铺满一行，备份菜单改为在按钮下方展开，不会被屏幕边缘裁掉 ---- */\n  html[data-asmr-one-plus-version] .aop-data-actions { width: 100%; flex-direction: column; align-items: stretch; }\n  html[data-asmr-one-plus-version] .aop-data-actions > * { width: 100%; }\n  html[data-asmr-one-plus-version] .aop-data-actions .aop-data-button { width: 100%; }\n  html[data-asmr-one-plus-version] .aop-data-actions .aop-backup-menu {\n    position: static;\n    width: auto;\n    max-width: none;\n    margin-top: 6px;\n    box-shadow: none;\n    border: 1px solid rgba(128, 128, 128, .3);\n  }\n}\n\n/* ============ 作品页音轨进度提示（≤600px） ============ */\n/* 原脚本在窄屏只隐藏进度条，“上次 xx:xx”和“清除进度”仍挤在标题右边。\n   这里改成在音轨标题下方单独一行，标题保持完整宽度，进度条也重新显示。\n   需要浏览器支持 :has()（Firefox 121 及以上）；不支持时保持原脚本的样子。 */\n@supports selector(:has(*)) {\n  @media (max-width: 600px) {\n    html[data-asmr-one-plus-version] #work-tree .q-item:has(> .aop-track-hint) { flex-wrap: wrap; }\n    html[data-asmr-one-plus-version] #work-tree .q-item > .aop-track-hint {\n      flex: 1 0 100%;\n      box-sizing: border-box;\n      margin: 2px 0 0;\n      padding-left: 56px;\n      gap: 10px;\n    }\n    html[data-asmr-one-plus-version] #work-tree .q-item > .aop-track-hint .aop-bar {\n      display: block;\n      flex: 1 1 auto;\n      width: auto;\n      max-width: 180px;\n    }\n    html[data-asmr-one-plus-version] #work-tree .q-item > .aop-track-hint .aop-track-clear { margin-left: auto; }\n  }\n}\n\n/* ============ 触屏：加大点击区域 ============ */\n@media (hover: none), (pointer: coarse) {\n  /* 通用按钮（继续播放、删除、清空历史、关闭等） */\n  html[data-asmr-one-plus-version] .aop-btn {\n    min-height: 40px;\n    padding: 8px 16px;\n    font-size: 14px;\n    -webkit-tap-highlight-color: transparent;\n  }\n  /* 原来的“删除”“清空历史”是无边框灰字，手机上不像按钮，加一圈细边框 */\n  html[data-asmr-one-plus-version] .aop-head .aop-btn.aop-flat,\n  html[data-asmr-one-plus-version] .aop-actions .aop-btn.aop-flat {\n    border: 1px solid rgba(128, 128, 128, .4);\n  }\n  html[data-asmr-one-plus-version] .aop-backup-menu .aop-btn { min-height: 44px; border: none; }\n  /* 历史卡片里的按钮稍矮一些，仍然好点 */\n  html[data-asmr-one-plus-version] .aop-row .aop-actions .aop-btn { min-height: 36px; padding: 6px 16px; }\n  html[data-asmr-one-plus-version] .aop-data-actions .aop-data-button { min-height: 44px; }\n\n  /* 触屏没有悬停，去掉点按后残留的悬停底色 */\n  html[data-asmr-one-plus-version] .aop-row:hover { background: none; }\n\n  /* 关注页标签、刷新、分组工具 */\n  html[data-asmr-one-plus-version] .aop-tab { min-height: 44px; }\n  html[data-asmr-one-plus-version] .aop-refresh {\n    display: inline-flex;\n    align-items: center;\n    justify-content: center;\n    min-width: 44px;\n    min-height: 44px;\n    padding: 0;\n    font-size: 18px;\n  }\n  html[data-asmr-one-plus-version] .aop-group-tools button {\n    min-height: 36px;\n    padding: 6px 10px;\n    font-size: 14px;\n    border-radius: 4px;\n  }\n  html[data-asmr-one-plus-version] .aop-add-group {\n    min-height: 44px;\n    padding: 8px 12px;\n    font-size: 14px;\n  }\n\n  /* 关注项：名字、移动分组、取消关注都放大到手指能点准 */\n  html[data-asmr-one-plus-version] .aop-chip { min-height: 40px; gap: 2px; padding: 0 2px 0 12px; }\n  html[data-asmr-one-plus-version] .aop-chip-name { padding: 10px 4px 10px 0; }\n  html[data-asmr-one-plus-version] .aop-chip-move {\n    width: 32px;\n    min-width: 32px;\n    max-width: 32px;\n    flex: 0 0 32px;\n    height: 36px;\n    opacity: 1;\n  }\n  html[data-asmr-one-plus-version] .aop-chip-x {\n    display: inline-flex;\n    align-items: center;\n    justify-content: center;\n    min-width: 36px;\n    min-height: 36px;\n    padding: 0;\n    border-radius: 50%;\n    font-size: 20px;\n  }\n\n  /* 作品页音轨的“清除进度”按钮 */\n  html[data-asmr-one-plus-version] .aop-track-clear { min-height: 36px; padding: 6px 12px; }\n\n  /* 单人出演开关 */\n  html[data-asmr-one-plus-version] .aop-solo-works { min-height: 40px; }\n\n  /* 星标：\n     - 声优/标签/社团目录里的星标放大，用负外边距避免把列表行撑高；\n     - 作品页标签角上的星标稍微放大并往外移，少挡标签文字，\n       再用一圈透明区域扩大可点范围。 */\n  html[data-asmr-one-plus-version] .aop-star.aop-directory-star {\n    width: 32px;\n    height: 32px;\n    margin: -6px 0 -6px 4px;\n    font-size: 20px;\n  }\n  html[data-asmr-one-plus-version] .aop-star.aop-floating-star {\n    width: 22px;\n    height: 22px;\n    font-size: 16px;\n  }\n  html[data-asmr-one-plus-version] .aop-star.aop-floating-star::after {\n    content: \"\";\n    position: absolute;\n    inset: -6px;\n    border-radius: 50%;\n  }\n}");
     }
   };
   /*! 2.0.0 界面统一样式：最后加载，统一按钮、菜单、卡片、提示条的尺寸、圆角、阴影、配色和深色模式，跟网站的 Quasar 组件对齐。
@@ -7700,11 +7721,348 @@ html[data-asmr-one-plus-version] body .aop-spinner { width: 14px; height: 14px; 
 html[data-asmr-one-plus-version] body .aop-marks-row.aop-marks-leaving { overflow: hidden; opacity: 0; height: 0 !important; min-height: 0; padding-top: 0; padding-bottom: 0; transition: opacity .12s ease, height .18s ease, padding .18s ease; pointer-events: none; }
 html[data-asmr-one-plus-version] body .aop-marks-more[hidden] { display: none; }
 `;
+  /*! 攒好条件再搜：在作品页和搜索结果页，网站一改搜索条件（搜索框加减标签、标签菜单的“筛选”和“排除”、标题里标签的 ×）就马上重新搜，没法接着挑标签。
+   * 这里把改动先存在 state.terms，只更新搜索框，点搜索框里冒出来的放大镜或在空输入框里按回车才搜。直接点标签、首页和其他页面照旧。
+   * 网站这些组件都通过同一个计算属性 keyword 读写搜索条件，所以在组件实例上盖一层同名属性；列表页自己的 keyword 不动，它一变就会重新请求；标题里的 × 另外在 holdTitleTerms 里接管。
+   * terms 为 null 表示没有改动，空字符串表示条件被清空。 */
+  Object.assign(MESSAGES["zh-CN"], {
+    pendingSearch: "搜索",
+    pendingSearchHint: (n) => n ? `按现在的 ${n} 个条件搜索` : "条件已清空，搜索全部作品",
+    pendingAlready: (name) => name ? `「${name}」已在搜索条件里` : "这个条件已经加过了",
+    pendingRestore: "已从条件里去掉，再点一次恢复"
+  });
+  Object.assign(MESSAGES.en, {
+    pendingSearch: "Search",
+    pendingSearchHint: (n) => n ? `Search with ${plural(n, "term", "terms")}` : "No terms left: show all works",
+    pendingAlready: (name) => name ? `"${name}" is already in your search` : "Already in your search",
+    pendingRestore: "Removed from your terms. Click again to restore"
+  });
+  Object.assign(MESSAGES.ja, {
+    pendingSearch: "検索",
+    pendingSearchHint: (n) => n ? `今の${n}件の条件で検索` : "条件なし：すべての作品を表示",
+    pendingAlready: (name) => name ? `「${name}」はすでに検索条件にあります` : "すでに検索条件にあります",
+    pendingRestore: "条件から外しました。もう一度押すと戻ります"
+  });
+  Object.assign(MESSAGES["zh-CN"].featureNames, { "pending-search": "攒好条件再搜" });
+  Object.assign(MESSAGES.en.featureNames, { "pending-search": "Collect search terms first" });
+  Object.assign(MESSAGES.ja.featureNames, { "pending-search": "条件をまとめて検索" });
+  var LAST_KEYWORD_KEY = "lastKeywordBeforeLeave";
+  var SEARCH_BOX_HOSTS = ["MainLayout", "BiggerSearchDialog"];
+  var SEARCH_MENU_HOSTS = ["AdvanceSearchMenu", "AgeCategorySearchMenu"];
+  var pendingSearchFeature = {
+    name: "pending-search",
+    init(vm) {
+      const Vue = vm.$root.constructor;
+      const router = vm.$router;
+      if (typeof Vue.observable !== "function" || typeof Vue.mixin !== "function" || !router) throw new Error("网站的 Vue 或路由和脚本对不上");
+      GM_addStyle(`
+      .aop-pending-go { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 40px; padding: 0;
+        border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+      .aop-pending-go .material-icons { font-size: 24px; }
+      .aop-pending-go:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+      /*! 放大镜贴在网站的清除 × 左边，颜色跟着 × 走。位置用绝对定位，另从输入框里让出同样宽的空当（见 ensure），标签和搜索框都不会移位。
+       * 标签多到换行时搜索框会滚动，× 和放大镜用 sticky 留在看得见的那一行。 */
+      [data-aop-pending] .q-field__append { position: sticky; top: 0; }
+      [data-aop-pending] .q-field__native { padding-right: 34px; }
+      [data-aop-pending] .q-field__native > input { flex-basis: 0; width: var(--aop-pending-input); min-width: 0; }
+      /*! z-index：图标字体还没加载时 × 会显示成一串字盖过来，点放大镜会误点成清除。 */
+      .aop-pending-icon { position: absolute; top: 0; right: calc(100% - 6px); width: 40px; z-index: 1; }
+      /*! 条件清空后网站在 × 的位置放一个点不了的放大镜，用我们的盖上，免得并排两个。 */
+      [data-aop-pending="empty"] .q-field__append > .q-icon { visibility: hidden; }
+      [data-aop-pending="empty"] .aop-pending-icon { right: -8px; }
+      /*! 标题里去掉但还没搜的标签：变淡、划掉，× 转成 +，再点一次恢复。 */
+      [data-aop-off] { opacity: .55; }
+      [data-aop-off]::after { content: ""; position: absolute; left: 12px; right: 40px; top: 50%; border-top: 1px solid; pointer-events: none; }
+      [data-aop-off] .q-icon { transform: rotate(45deg); }
+      .aop-pending-dialog { display: flex; margin: 0 8px 8px auto; padding: 0 16px; color: var(--q-color-primary, #1976d2); font-size: 14px; font-weight: 500; }
+      .body--dark .aop-pending-dialog { color: #90caf9; }
+      .aop-pending-dialog:hover { background: rgba(127, 127, 127, .15); }
+    `);
+      const doc = pageWindow.document;
+      const state = Vue.observable({ terms: null });
+      const taken = new WeakSet();
+      let lastSearch = "";
+      let fromMenu = false;
+      let applied = false;
+      let dialogHost = null;
+      let worksHost = null;
+      /*! 三种作品页的路由名：work、work-1、work-legacy；列表页是 works，不能算进来。 */
+      const isWorkRoute = (route) => /^work(?:-|$)/.test(route?.name || "");
+      /*! 没有 keyword 的 works 是首页，在那里搜索照旧马上搜。 */
+      const isListRoute = (route) => route?.name === "works" && Boolean(route.query.keyword);
+      const holds = () => isWorkRoute(vm.$route) || isListRoute(vm.$route);
+      let parse = () => [];
+      const termsOf = (text) => [...new Set(parse(text || "").map(String))];
+      /*! 返回条件是不是真的变了。 */
+      const change = (previous, text) => {
+        const next = termsOf(text).join(" ");
+        const before = termsOf(state.terms ?? previous).join(" ");
+        if (state.terms == null) lastSearch = previous;
+        const changed = next !== termsOf(lastSearch).join(" ");
+        state.terms = changed ? next : null;
+        /*! 网站会把 keyword 的变化记成“上次搜索”，保活的列表页随后会拿它在后台重新请求；还没真的搜，改回去。 */
+        Vue.nextTick(() => {
+          if (holds()) vm.$q.sessionStorage.set(LAST_KEYWORD_KEY, lastSearch);
+        });
+        return next !== before;
+      };
+      const takeOver = (host) => {
+        const name = host.$options.name;
+        const isMenu = SEARCH_MENU_HOSTS.includes(name);
+        if (!isMenu && !SEARCH_BOX_HOSTS.includes(name) || taken.has(host)) return;
+        let proto = Object.getPrototypeOf(host);
+        while (proto && !Object.hasOwn(proto, "keyword")) proto = Object.getPrototypeOf(proto);
+        const native = proto && Object.getOwnPropertyDescriptor(proto, "keyword");
+        if (!native?.get || !native.set) return;
+        taken.add(host);
+        const active = () => holds() && (!isMenu || fromMenu);
+        Object.defineProperty(host, "keyword", {
+          configurable: true,
+          enumerable: true,
+          get() {
+            const current = native.get.call(host);
+            if (!active()) return current;
+            const { terms } = state;
+            return terms == null ? current : terms;
+          },
+          set(text) {
+            if (!active()) {
+              applied = text !== native.get.call(host);
+              return native.set.call(host, text);
+            }
+            parse = (value) => host.parseKeyword(value).keywords;
+            applied = change(native.get.call(host), text);
+          }
+        });
+        if (name === "BiggerSearchDialog") {
+          dialogHost = host;
+          host.$once("hook:destroyed", () => {
+            if (dialogHost === host) dialogHost = null;
+          });
+        }
+      };
+      /*! 点“筛选”时标签已经在条件里，网站什么都不做，看起来像坏了，这时给一句提示。
+       * 是否已有由网站自己的方法判断：它跑完没有改 keyword，或者改了等于没改，就是已经有了。 */
+      const hintRepeats = (host) => {
+        if (!SEARCH_MENU_HOSTS.includes(host.$options.name)) return;
+        for (const method of ["addToCurrentSearch", "excludeFromSearch"]) {
+          const native = host[method];
+          if (typeof native !== "function") continue;
+          host[method] = (...args) => {
+            applied = false;
+            const result = native(...args);
+            if (!applied) notify(vm, tr("pendingAlready", host.searchContent));
+            return result;
+          };
+        }
+      };
+      /*! 直接点标签是马上单独搜它。点的正好就是当前这次搜索时网站不会跳转，没搜的改动要自己丢掉，在作品页还要自己跳过去。 */
+      const directSearch = (host) => {
+        const native = host.startNewSearch;
+        if (!SEARCH_MENU_HOSTS.includes(host.$options.name) || typeof native !== "function") return;
+        host.startNewSearch = (...args) => {
+          fromMenu = false;
+          applied = false;
+          const result = native(...args);
+          if (!applied && state.terms != null) {
+            const { keyword } = host;
+            state.terms = null;
+            if (isWorkRoute(vm.$route)) router.push({ name: "works", query: { keyword } }).catch(() => {
+            });
+          }
+          return result;
+        };
+      };
+      /*! 搜索结果页标题里标签的 ×：先从条件里去掉，再点一次放回原来的位置。 */
+      const holdTitleTerms = (host) => {
+        const native = host.removeSpecialTerm;
+        if (host.$options.name !== "Works" || typeof native !== "function") return;
+        worksHost = host;
+        host.removeSpecialTerm = (term) => {
+          if (!isListRoute(vm.$route)) return native(term);
+          parse = (value) => host.parseKeyword(value).keywords;
+          const text = String(term);
+          const base = termsOf(host.keyword);
+          const now = termsOf(state.terms ?? host.keyword);
+          const next = now.includes(text) ? now.filter((item) => item !== text) : [
+            ...base.filter((item) => item === text || now.includes(item)),
+            ...now.filter((item) => !base.includes(item))
+          ];
+          change(host.keyword, next.join(" "));
+        };
+      };
+      const adopt = (host) => {
+        hintRepeats(host);
+        directSearch(host);
+        holdTitleTerms(host);
+      };
+      /*! 以后新建的组件在创建时接管（放大的搜索框一创建就会读写 keyword，晚了就跳走了），已有的现在逐个接管。 */
+      Vue.mixin({
+        beforeCreate() {
+          try {
+            takeOver(this);
+          } catch (err) {
+            console.error(LOG_PREFIX, "攒好条件再搜", err);
+          }
+        },
+        created() {
+          adopt(this);
+        }
+      });
+      (function walk(node) {
+        takeOver(node);
+        adopt(node);
+        if (taken.has(node)) node.$forceUpdate();
+        node.$children.forEach(walk);
+      })(vm.$root);
+      /*! 直接点标签和点标签菜单走的是同一个组件，靠点击位置区分；标记只在这一次点击里有效。 */
+      doc.addEventListener("click", (event) => {
+        fromMenu = Boolean(event.target.closest?.(".q-menu"));
+        if (fromMenu) setTimeout(() => {
+          fromMenu = false;
+        }, 0);
+      }, true);
+      const search = () => {
+        if (state.terms == null) return;
+        const keyword = state.terms;
+        dialogHost?.hide?.();
+        router.push({ name: "works", query: keyword ? { keyword } : {} }).catch(() => {
+        });
+      };
+      /*! 没搜的改动只在边看边挑时保留：从列表或别的作品点进作品页、同一次搜索里翻页。
+       * 浏览器前进后退、回到列表、去别的页面都丢掉，搜索框就和看到的结果对得上。 */
+      let settled = pageWindow.location.href;
+      let viaHistory = false;
+      router.beforeEach((to, from, next) => {
+        /*! 前进后退时地址栏先变、路由后变；点链接和脚本跳转正好相反。 */
+        viaHistory = pageWindow.location.href !== settled;
+        next();
+      });
+      router.afterEach((to, from) => {
+        settled = pageWindow.location.href;
+        const samePage = isListRoute(to) && isListRoute(from) && to.query.keyword === from.query.keyword;
+        if (viaHistory || !isWorkRoute(to) && !samePage) state.terms = null;
+      });
+      const isSearchInput = (node) => {
+        for (let n = node; n; n = n.parentElement) {
+          for (let comp = n.__vue__; comp; comp = comp.$parent) if (comp.$options.name === "Search") return true;
+          if (n.classList.contains("q-select")) return false;
+        }
+        return false;
+      };
+      /*! 输入框里有字时回车照旧是把它加成条件，空着时回车才是开始搜索。 */
+      doc.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || event.isComposing || state.terms == null || !holds()) return;
+        if (event.target.tagName !== "INPUT" || event.target.value.trim() || !isSearchInput(event.target)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        event.target.blur();
+        search();
+      }, true);
+      /*! 输入框里还没提交的字会在失去焦点后稍晚一点变成条件，等一下再搜，免得漏掉。 */
+      const go = () => {
+        if (isSearchInput(doc.activeElement)) doc.activeElement.blur();
+        setTimeout(search, 50);
+      };
+      const stop = (event) => event.stopPropagation();
+      /*! 图标在搜索框里面，点它或用 Tab 选中它都不该让搜索框得到焦点（标签放不下时会弹出放大的搜索框），所以不往外传。 */
+      const icon = el("button", {
+        type: "button",
+        class: "aop-pending-go aop-pending-icon",
+        onmousedown: (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        },
+        onmouseup: stop,
+        ontouchstart: stop,
+        onfocusin: stop,
+        onfocusout: stop,
+        onkeydown: stop,
+        onkeyup: stop,
+        onclick: (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          go();
+        }
+      }, el("i", { class: "material-icons", "aria-hidden": "true" }, "search"));
+      const dialogGo = el("button", { type: "button", class: "aop-pending-go aop-pending-dialog", onclick: go });
+      let drawn = null;
+      let marked = null;
+      const markTitle = () => {
+        const chips = worksHost?.$el?.querySelectorAll?.("h1.text-h5 > span.inline-block > .q-chip") || [];
+        const terms = worksHost?.parsedKeyword?.specialTerms || [];
+        const kept = state.terms != null && isListRoute(vm.$route) && chips.length === terms.length ? termsOf(state.terms) : null;
+        chips.forEach((chip, index) => {
+          const off = Boolean(kept) && !kept.includes(String(terms[index]));
+          if (off === chip.hasAttribute("data-aop-off")) return;
+          chip.toggleAttribute("data-aop-off", off);
+          if (off) chip.title = tr("pendingRestore");
+          else chip.removeAttribute("title");
+        });
+      };
+      const ensure = () => {
+        markTitle();
+        const show = state.terms != null && holds();
+        if (!show) {
+          icon.remove();
+          dialogGo.remove();
+          if (marked) {
+            marked.removeAttribute("data-aop-pending");
+            marked.scrollTop = 0;
+          }
+          drawn = marked = null;
+          return;
+        }
+        const count = termsOf(state.terms).length;
+        const box = doc.querySelector(".q-header .q-toolbar > .q-select");
+        const append = box?.querySelector(".q-field__append");
+        if (append) {
+          if (marked !== box) {
+            /*! 34px 是放大镜占的宽度（40px 减去和 × 重叠的内边距）；输入框让出这么多，搜索框总宽就不变。 */
+            const input = box.querySelector(".q-field__native > input");
+            if (input) box.style.setProperty("--aop-pending-input", `${Math.max(0, input.offsetWidth - 34)}px`);
+            marked = box;
+          }
+          const mark = count ? "changed" : "empty";
+          if (box.getAttribute("data-aop-pending") !== mark) box.setAttribute("data-aop-pending", mark);
+          if (icon.parentElement !== append) append.prepend(icon);
+        }
+        const card = dialogHost && [...doc.querySelectorAll(".q-dialog .q-dialog-plugin")].find((node) => {
+          for (let comp = node.__vue__; comp; comp = comp.$parent) if (comp === dialogHost) return true;
+          return false;
+        });
+        if (card) {
+          if (dialogGo.parentElement !== card) card.append(dialogGo);
+        } else dialogGo.remove();
+        const key = `${currentLocale()}\n${state.terms}`;
+        if (drawn === key) return;
+        drawn = key;
+        dialogGo.textContent = tr("pendingSearch");
+        for (const button of [icon, dialogGo]) {
+          button.title = tr("pendingSearchHint", count);
+          button.setAttribute("aria-label", button.title);
+        }
+        /*! 搜索框只有一行高，标签换行时把最后一个滚进来，刚加的才看得见。 */
+        const last = box && [...box.querySelectorAll(".q-chip")].pop();
+        if (last && box.scrollHeight > box.clientHeight && !box.contains(doc.activeElement)) {
+          const chip = last.getBoundingClientRect();
+          const frame = box.getBoundingClientRect();
+          box.scrollTop += chip.top + chip.height / 2 - (frame.top + frame.height / 2);
+        }
+      };
+      const schedule = throttleFrame(ensure);
+      vm.$watch(() => [state.terms, holds()], schedule);
+      new MutationObserver(() => {
+        if (state.terms != null) schedule();
+      }).observe(doc.body, { childList: true, subtree: true });
+      onLocaleChange(schedule);
+    }
+  };
   /*! 启动入口：等待网站 Vue 实例就绪，再初始化各功能；各页面自己负责在离开时解除监听。 */
   "use strict";
   function main() {
     if (pageWindow.location.protocol !== "https:" || !Object.hasOwn(SITE_API_KEYS, siteHost)) return;
-    const features = [siteRenameFeature, progressFeature, backgroundPlaybackFeature, marksFeature, favoritesFeature, soloWorksFeature, playlistRemoveFeature, playerHintsFeature, pipLyricsFeature, dataManagementFeature, mobileLayoutFeature, syncFeature];
+    const features = [siteRenameFeature, progressFeature, backgroundPlaybackFeature, marksFeature, favoritesFeature, soloWorksFeature, pendingSearchFeature, playlistRemoveFeature, playerHintsFeature, pipLyricsFeature, dataManagementFeature, mobileLayoutFeature, syncFeature];
     pageWindow.document.documentElement.setAttribute("data-asmr-one-plus-version", SCRIPT_VERSION);
     storage.remove(LEGACY_CONTINUE_HIDDEN_KEY);
     for (const key of ["lyric-card-pos", "lyric-card-pos2", "lyric-bar-selector"]) storage.remove(key);
