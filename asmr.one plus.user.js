@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         asmr.one plus
 // @namespace    asmr-one-plus
-// @version      2.2.0
+// @version      2.3.0
 // @description  为 asmr.one 提供单人出演筛选、播放进度保存、播放历史、本地关注、字幕标记和数据管理，并补充界面与播放器操作提示；支持通过 GitHub Gist 在多台设备间自动同步，并适配手机屏幕。
 // @match        https://asmr.one/*
 // @match        https://www.asmr.one/*
@@ -28,7 +28,7 @@
 'use strict';
 (() => {
   /*! 脚本版本号，改版本时和上面的 @version 一起改；同步时会记下写数据的版本，用来照顾旧版设备。 */
-  var SCRIPT_VERSION = "2.2.0";
+  var SCRIPT_VERSION = "2.3.0";
   /*! 网站接入与通用 DOM 工具。当前依赖 Vue 2 的 #q-app.__vue__，网站升级框架时需先检查此处。 */
   var LOG_PREFIX = "[asmr.one plus]";
   var log = (...args) => console.log(LOG_PREFIX, ...args);
@@ -206,6 +206,20 @@
       playlistRemoveTitle: "移出收藏夹",
       playlistRemoveConfirm: (code) => code ? `把 ${code} 移出这个收藏夹？` : "把这部作品移出这个收藏夹？",
       playlistRemoveOk: "移出",
+      playlistPick: "批量移出作品",
+      playlistPickCount: (n) => n ? `已选 ${n} 部` : "点作品来选",
+      playlistPickCard: "选中或取消选中这部作品",
+      playlistPickPage: "全选本页",
+      playlistPickAll: (n) => `全选 ${n} 部`,
+      playlistPickNone: "全不选",
+      playlistPickExit: "退出批量移出",
+      playlistPickLoading: "正在读取…",
+      playlistPickLoadFailed: "没能读到整个收藏夹，已选的作品没变",
+      playlistPickRemoving: (done, total) => `正在移出 ${done}/${total}`,
+      playlistPickTitle: (n) => `移出 ${n} 部作品`,
+      playlistPickConfirm: (name, codes, n, hidden) => `从${name ? `「${name}」` : "这个收藏夹"}移出 ${codes.join("、")}${n > codes.length ? ` 等 ${n} 部` : ""}？${hidden ? `其中 ${hidden} 部不在当前页面上。` : ""}作品本身不受影响。`,
+      playlistPickDone: (n) => `已移出 ${n} 部作品`,
+      playlistPickPartial: (done, left) => `${done ? `已移出 ${done} 部，` : ""}${left} 部没能移出，仍保持选中，可以再试一次`,
       cancel: "取消",
       clearAllMenu: "清除全部数据",
       clearAllConfirm: "清空关注、历史、播放进度和字幕标记？此操作不能撤销。"
@@ -328,6 +342,20 @@
       playlistRemoveTitle: "コレクションから外す",
       playlistRemoveConfirm: (code) => code ? `${code} をこのコレクションから外しますか？` : "この作品をこのコレクションから外しますか？",
       playlistRemoveOk: "外す",
+      playlistPick: "作品をまとめて外す",
+      playlistPickCount: (n) => n ? `${n} 件選択中` : "作品をタップして選択",
+      playlistPickCard: "この作品を選択／選択解除",
+      playlistPickPage: "このページを全選択",
+      playlistPickAll: (n) => `${n} 件すべて選択`,
+      playlistPickNone: "選択解除",
+      playlistPickExit: "まとめて外すのをやめる",
+      playlistPickLoading: "読み込み中…",
+      playlistPickLoadFailed: "コレクション全体を読み込めませんでした。選択はそのままです",
+      playlistPickRemoving: (done, total) => `外しています ${done}/${total}`,
+      playlistPickTitle: (n) => `${n} 件の作品を外す`,
+      playlistPickConfirm: (name, codes, n, hidden) => `${name ? `「${name}」` : "このコレクション"}から ${codes.join("、")}${n > codes.length ? ` など ${n} 件` : ""}を外しますか？${hidden ? `うち ${hidden} 件は現在のページにありません。` : ""}作品自体は削除されません。`,
+      playlistPickDone: (n) => `${n} 件の作品を外しました`,
+      playlistPickPartial: (done, left) => `${done ? `${done} 件を外しました。` : ""}${left} 件は外せませんでした。選択したままなので、もう一度試せます`,
       cancel: "キャンセル",
       clearAllMenu: "全データを消去",
       clearAllConfirm: "フォロー、履歴、再開位置、字幕マークをすべて削除しますか？元に戻せません。"
@@ -451,6 +479,20 @@ Import now?`,
       playlistRemoveTitle: "Remove from collection",
       playlistRemoveConfirm: (code) => code ? `Remove ${code} from this collection?` : "Remove this work from this collection?",
       playlistRemoveOk: "Remove",
+      playlistPick: "Remove several works",
+      playlistPickCount: (n) => n ? `${n} selected` : "Tap works to select",
+      playlistPickCard: "Select or deselect this work",
+      playlistPickPage: "Select page",
+      playlistPickAll: (n) => `Select all ${n}`,
+      playlistPickNone: "Deselect all",
+      playlistPickExit: "Stop selecting",
+      playlistPickLoading: "Loading…",
+      playlistPickLoadFailed: "Could not load the whole collection. Your selection is unchanged",
+      playlistPickRemoving: (done, total) => `Removing ${done}/${total}`,
+      playlistPickTitle: (n) => `Remove ${plural(n, "work", "works")}`,
+      playlistPickConfirm: (name, codes, n, hidden) => `Remove ${codes.join(", ")}${n > codes.length ? ` and ${n - codes.length} more` : ""} from ${name ? `"${name}"` : "this collection"}?${hidden ? ` ${hidden} of them ${hidden === 1 ? "is" : "are"} not on this page.` : ""} The works themselves are not deleted.`,
+      playlistPickDone: (n) => `Removed ${plural(n, "work", "works")}`,
+      playlistPickPartial: (done, left) => `${done ? `Removed ${done}. ` : ""}${left} could not be removed and stay selected, so you can try again`,
       cancel: "Cancel",
       clearAllMenu: "Clear all data",
       clearAllConfirm: "Delete all follows, history, playback progress and subtitle marks? This can’t be undone."
@@ -4168,11 +4210,11 @@ ${tr("resetCurrentNotice")}` : "";
   }
   var playlistRemoveGuard = {
     vm: null,
-    confirm(message, onOk) {
+    confirm(message, onOk, title = tr("playlistRemoveTitle")) {
       const q = this.vm && this.vm.$q;
       if (q && typeof q.dialog === "function") {
         q.dialog({
-          title: tr("playlistRemoveTitle"),
+          title,
           message,
           cancel: { label: tr("cancel"), flat: true },
           ok: { label: tr("playlistRemoveOk"), color: "negative", flat: true },
@@ -4195,12 +4237,301 @@ ${tr("resetCurrentNotice")}` : "";
       });
     },
     label(root = pageWindow.document) {
-      const hint = tr("playlistRemoveHint");
+      const hint = tr(playlistPicker.state ? "playlistPickCard" : "playlistRemoveHint");
       for (const node of root.querySelectorAll(".like-btn")) {
         if (playlistRemoveButton(node) !== node) continue;
         if (node.getAttribute("title") !== hint) node.setAttribute("title", hint);
         if (node.getAttribute("aria-label") !== hint) node.setAttribute("aria-label", hint);
       }
+    }
+  };
+  /*! 批量移出：在自己的收藏夹页进入选择状态，点作品来选，确认一次后一起移出。
+   * 网站的卡片只加属性、不塞节点，它重画时不会丢也不会乱；操作按钮盖在顶栏上，收藏夹页的顶栏本来就空着。
+   * 已选的作品按 id 记着，翻页、在收藏夹里搜索都不丢；离开这个收藏夹就清空。 */
+  var PLAYLIST_REMOVE_BATCH = 50;
+  var PLAYLIST_READ_SIZE = 96;
+  var playlistPicker = {
+    vm: null,
+    /*! 没在选择时是 null；选择时是 { owner, id, picked: Map(作品 id → RJ 号), allFor, busy }。 */
+    state: null,
+    bar: null,
+    /*! 收藏夹页外面套着 keep-alive，和列表页一样从最里层的组件找起。 */
+    owner() {
+      const main = pageWindow.document.getElementById("mainContent");
+      let comp = main?.parentElement?.__vue__;
+      while (comp?._vnode?.componentInstance) comp = comp._vnode.componentInstance;
+      for (; comp; comp = comp.$parent) {
+        if (comp.$options?.name !== "Playlist") continue;
+        const usable = Array.isArray(comp.works) && comp.pagination && typeof comp.requestPlaylistWorks === "function" && typeof comp.$axios?.post === "function";
+        return usable && !comp._isDestroyed ? comp : null;
+      }
+      return null;
+    },
+    cards(owner) {
+      const list = [];
+      for (const button of owner.$el.querySelectorAll("#mainContent .like-btn")) {
+        const card = playlistRemoveButton(button) === button && playlistRemoveCard(button);
+        if (card?.$props.metadata?.id != null) list.push({ card, button, work: card.$props.metadata });
+      }
+      return list;
+    },
+    start(owner) {
+      this.state = { owner, id: owner.playlistID, picked: new Map(), allFor: null, busy: null };
+      this.sync();
+    },
+    stop() {
+      this.state = null;
+      this.sync();
+    },
+    toggle(work) {
+      const { state } = this;
+      if (state.picked.has(work.id)) {
+        state.picked.delete(work.id);
+        state.allFor = null;
+      } else state.picked.set(work.id, work.source_id);
+      this.sync();
+    },
+    /*! “全选”按钮依次是：本页 → 整个收藏夹（不止一页时）→ 全不选。在收藏夹里搜索时，“整个”指搜到的全部。 */
+    allStep() {
+      const { owner, picked, allFor } = this.state;
+      if (!owner.works.every((work) => picked.has(work.id))) return "page";
+      if (!picked.size) return "page";
+      const total = owner.pagination.totalCount || 0;
+      return total > owner.works.length && allFor !== (owner.keyword || "") ? "all" : "none";
+    },
+    async pickAll() {
+      const { state } = this;
+      const { owner, picked } = state;
+      const step = this.allStep();
+      if (step === "page") for (const work of owner.works) picked.set(work.id, work.source_id);
+      if (step === "none") {
+        picked.clear();
+        state.allFor = null;
+      }
+      if (step === "all") {
+        const keyword = owner.keyword || "";
+        state.busy = tr("playlistPickLoading");
+        this.sync();
+        try {
+          for (const work of await this.readAll(owner, state, keyword)) picked.set(work.id, work.source_id);
+          state.allFor = keyword;
+        } catch (err) {
+          console.error(LOG_PREFIX, "读取整个收藏夹失败", err);
+          if (this.state === state) notify(this.vm, tr("playlistPickLoadFailed"));
+        }
+        state.busy = null;
+      }
+      this.sync();
+    },
+    async readAll(owner, state, keyword) {
+      const found = new Map();
+      for (let page = 1, last = 1; page <= last; page++) {
+        const query = { id: state.id, page, pageSize: PLAYLIST_READ_SIZE };
+        const { data } = keyword ? await owner.$axios.post("/api/playlist/get-playlist-works-by-keyword", {
+          ...query, keyword, orderBy: "create_date", sort: "desc", subtitlesOnly: false,
+          localSubtitledWorks: owner.localSubtitledWorks || [], includeTranslationWorks: true
+        }) : await owner.$axios.get("/api/playlist/get-playlist-works", { params: query });
+        if (this.state !== state) return [];
+        for (const work of data.works) found.set(work.id, work);
+        /*! 按服务器实际给的每页数量算页数，它要是不认 96 也不会漏。 */
+        last = Math.ceil(data.pagination.totalCount / (data.pagination.pageSize || PLAYLIST_READ_SIZE));
+        if (!data.works.length) break;
+      }
+      return found.values();
+    },
+    confirmRemove() {
+      const { state } = this;
+      const works = [...state.picked];
+      if (!works.length || state.busy) return;
+      const shown = new Set(state.owner.works.map((work) => work.id));
+      const hidden = works.filter(([id]) => !shown.has(id)).length;
+      const codes = works.slice(0, 3).map(([id, code]) => code || String(id));
+      playlistRemoveGuard.confirm(tr("playlistPickConfirm", state.owner.playlistName, codes, works.length, hidden), () => {
+        if (this.state === state && !state.busy) this.remove(state, works.map(([id]) => id));
+      }, tr("playlistPickTitle", works.length));
+    },
+    async remove(state, ids) {
+      const { owner, picked } = state;
+      const send = (works) => owner.$axios.post("/api/playlist/remove-works-from-playlist", { id: state.id, works });
+      let done = 0;
+      const mark = (works) => {
+        done += works.length;
+        for (const id of works) picked.delete(id);
+        state.busy = tr("playlistPickRemoving", done, ids.length);
+        this.sync();
+      };
+      state.busy = tr("playlistPickRemoving", 0, ids.length);
+      this.sync();
+      try {
+        for (let at = 0; at < ids.length; at += PLAYLIST_REMOVE_BATCH) {
+          const batch = ids.slice(at, at + PLAYLIST_REMOVE_BATCH);
+          try {
+            await send(batch);
+            mark(batch);
+          } catch (err) {
+            /*! 断网、登录过期、被限流时再试也没用，直接停；其余情况可能只是其中一部有问题，拆开一部部移。 */
+            const status = err?.response?.status;
+            if (!status || [401, 403, 429].includes(status) || batch.length === 1) throw err;
+            for (const id of batch) {
+              try {
+                await send([id]);
+                mark([id]);
+              } catch (one) {
+                if (!one?.response || [401, 403, 429].includes(one.response.status)) throw one;
+                console.error(LOG_PREFIX, "移出收藏夹失败", id, one);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.error(LOG_PREFIX, "批量移出中断", err);
+      }
+      state.busy = null;
+      state.allFor = null;
+      const left = ids.length - done;
+      notify(this.vm, left ? tr("playlistPickPartial", done, left) : tr("playlistPickDone", done));
+      if (this.state === state) left ? this.sync() : this.stop();
+      this.refresh(state);
+    },
+    /*! 移出后重新读当前页，后面的作品会补上来；当前页已经不存在时跳到最后一页。 */
+    refresh({ owner, id }) {
+      if (owner._isDestroyed || owner._inactive || owner.playlistID !== id) return;
+      let loading = false;
+      const unwatch = owner.$watch("loading", (value) => {
+        if (value) loading = true;
+        if (value || !loading) return;
+        unwatch();
+        const { totalCount, pageSize } = owner.pagination;
+        const last = Math.max(1, Math.ceil(totalCount / (pageSize || owner.pageSize)));
+        if (!owner.works.length && owner.page > last && !owner._inactive && owner.playlistID === id) owner.page = last;
+      });
+      owner.requestPlaylistWorks();
+    },
+    onClick(event) {
+      const { state } = this;
+      const node = event.target;
+      if (!state || !node.closest || !state.owner.$el.contains(node)) return;
+      const hit = this.cards(state.owner).find(({ card }) => card.$el.contains(node));
+      if (!hit) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!state.busy) this.toggle(hit.work);
+    },
+    makeButton(icon, text, onClick) {
+      return el("button", { type: "button", class: "aop-pick-btn", onclick: onClick }, [
+        icon && el("i", { class: "material-icons", "aria-hidden": "true" }, icon),
+        text ? el("span") : null
+      ]);
+    },
+    makeBar() {
+      const exit = this.makeButton("close", false, () => this.stop());
+      const all = this.makeButton(null, true, () => this.pickAll());
+      const remove = this.makeButton("playlist_remove", true, () => this.confirmRemove());
+      const count = el("span", { class: "aop-pick-count", role: "status" });
+      const node = el("div", { class: "aop-pick-bar", role: "toolbar" }, [exit, count, all, remove]);
+      return { node, exit, all, remove, count };
+    },
+    syncEntry(owner) {
+      const doc = pageWindow.document;
+      let entry = doc.querySelector(".aop-pick-entry");
+      /*! 编辑、删除按钮那一行只有收藏夹的主人才有。 */
+      const row = owner?.createdByMe && [...owner.$el.querySelector(".q-card")?.querySelectorAll(".q-btn") || []].pop()?.parentElement;
+      const empty = owner && !this.state && !owner.loading && !owner.works.length && !owner.keyword;
+      if (!row || empty) return entry?.remove();
+      if (!entry) {
+        entry = el("button", { type: "button", class: "aop-pick-entry", onclick: () => {
+          if (this.state) return this.stop();
+          const current = this.owner();
+          if (current) this.start(current);
+        } }, el("i", { class: "material-icons", "aria-hidden": "true" }, "playlist_remove"));
+      }
+      if (entry.parentElement !== row || row.lastElementChild !== entry) row.append(entry);
+      const label = tr("playlistPick");
+      if (entry.title !== label) {
+        entry.title = label;
+        entry.setAttribute("aria-label", label);
+      }
+      const pressed = String(Boolean(this.state));
+      if (entry.getAttribute("aria-pressed") !== pressed) entry.setAttribute("aria-pressed", pressed);
+    },
+    syncBar() {
+      const toolbar = this.state && pageWindow.document.querySelector(".q-header .q-toolbar");
+      if (!toolbar) return this.bar?.node.remove();
+      const bar = this.bar || (this.bar = this.makeBar());
+      if (bar.node.parentElement !== toolbar) toolbar.append(bar.node);
+      const { picked, busy, owner } = this.state;
+      const step = this.allStep();
+      const text = (node, value) => {
+        if (node.textContent !== value) node.textContent = value;
+      };
+      text(bar.count, busy || tr("playlistPickCount", picked.size));
+      text(bar.all.lastElementChild, step === "page" ? tr("playlistPickPage") : step === "all" ? tr("playlistPickAll", owner.pagination.totalCount) : tr("playlistPickNone"));
+      text(bar.remove.lastElementChild, tr("playlistRemoveOk"));
+      bar.exit.title = tr("playlistPickExit");
+      bar.exit.setAttribute("aria-label", bar.exit.title);
+      bar.all.disabled = Boolean(busy) || !owner.works.length;
+      bar.remove.disabled = Boolean(busy) || !picked.size;
+    },
+    sync() {
+      const owner = this.owner();
+      /*! 换到别的页面或别的收藏夹就退出选择；正在移出的那一批不受影响，会移完。 */
+      if (this.state && (this.state.owner !== owner || owner.playlistID !== this.state.id || !owner.createdByMe)) this.state = null;
+      const { state } = this;
+      this.syncEntry(owner);
+      this.syncBar();
+      if (!owner) return;
+      owner.$el.toggleAttribute("data-aop-picking", Boolean(state));
+      for (const { card, button, work } of this.cards(owner)) {
+        const on = Boolean(state?.picked.has(work.id));
+        if (card.$el.hasAttribute("data-aop-picked") !== on) card.$el.toggleAttribute("data-aop-picked", on);
+        if (state) {
+          button.setAttribute("role", "checkbox");
+          button.setAttribute("aria-checked", String(on));
+        } else if (button.hasAttribute("role")) {
+          button.removeAttribute("role");
+          button.removeAttribute("aria-checked");
+        }
+      }
+      playlistRemoveGuard.label();
+    },
+    init(vm) {
+      this.vm = vm;
+      GM_addStyle(`
+      /*! 入口照着网站旁边的圆形图标按钮做，尺寸、颜色都一样。 */
+      .aop-pick-entry { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; padding: 0; border: 0;
+        border-radius: 50%; background: none; color: inherit; vertical-align: middle; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+      .aop-pick-entry .material-icons { font-size: 24px; }
+      .aop-pick-entry:hover { background: rgba(127, 127, 127, .15); }
+      .aop-pick-entry[aria-pressed="true"] { color: var(--q-color-primary, #1976d2); }
+      .body--dark .aop-pick-entry[aria-pressed="true"] { color: #90caf9; }
+      .q-header .q-toolbar:has(> .aop-pick-bar) { position: relative; }
+      .aop-pick-bar { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; gap: 4px; padding: 0 12px;
+        background: var(--q-color-primary, #1976d2); color: #fff; font-size: 14px; }
+      .body--dark .aop-pick-bar { background: var(--q-color-dark, #1d1d1d); }
+      .aop-pick-count { flex: 1; min-width: 0; padding: 0 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 16px; }
+      .aop-pick-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-width: 40px; height: 40px; padding: 0 10px;
+        border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+      .aop-pick-btn .material-icons { font-size: 24px; }
+      .aop-pick-btn:hover { background: rgba(255, 255, 255, .15); }
+      .aop-pick-btn:disabled { opacity: .5; background: none; cursor: default; }
+      .aop-pick-entry:focus-visible, .aop-pick-btn:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+      /*! 选择时整张卡片都能点，右上角的红色按钮换成勾选框。 */
+      [data-aop-picking] #mainContent .q-card { cursor: pointer; }
+      [data-aop-picking] #mainContent .q-card * { cursor: inherit; }
+      [data-aop-picking] #mainContent .like-btn .q-chip { background: rgba(0, 0, 0, .6) !important; }
+      [data-aop-picking] #mainContent .like-btn .q-icon { width: 24px; height: 24px; font-size: 0 !important; }
+      [data-aop-picking] #mainContent .like-btn .q-icon::before { content: "check_box_outline_blank"; font-size: 24px; }
+      [data-aop-picking] #mainContent [data-aop-picked] .like-btn .q-chip { background: var(--q-color-primary, #1976d2) !important; }
+      [data-aop-picking] #mainContent [data-aop-picked] .like-btn .q-icon::before { content: "check_box"; }
+      [data-aop-picking] #mainContent [data-aop-picked] { outline: 3px solid var(--q-color-primary, #1976d2); }
+      .body--dark [data-aop-picking] #mainContent [data-aop-picked] { outline-color: #90caf9; }
+      @media (max-width: 700px) {
+        .aop-pick-bar { gap: 0; padding: 0 4px; }
+        .aop-pick-count { padding: 0 4px; font-size: 15px; }
+        .aop-pick-btn { padding: 0 8px; }
+      }
+    `);
+      pageWindow.document.addEventListener("click", (event) => this.onClick(event), true);
     }
   };
   /*! 熄屏连播：网站换下一条时先停下再换地址。Android 版 Firefox 一看到停了就撤掉后台播放用的前台服务，
@@ -4259,8 +4590,14 @@ ${tr("resetCurrentNotice")}` : "";
     name: "playlist-remove-guard",
     init(vm) {
       playlistRemoveGuard.vm = vm;
+      /*! 选择时的点击要先拦下，所以批量移出排在单部移出前面。 */
+      playlistPicker.init(vm);
       pageWindow.document.addEventListener("click", (event) => playlistRemoveGuard.onClick(event), true);
-      const label = () => playlistRemoveGuard.label();
+      const label = () => {
+        playlistRemoveGuard.label();
+        playlistPicker.sync();
+      };
+      vm.$watch("$route", () => vm.$nextTick(label));
       label();
       new MutationObserver(throttleFrame(label)).observe(pageWindow.document.body, { childList: true, subtree: true });
       onLocaleChange(label);
